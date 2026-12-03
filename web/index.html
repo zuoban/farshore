@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Farshore 远岸 · 跨境商品管理</title>
+  <link rel="stylesheet" href="/app.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="icon-package" viewBox="0 0 24 24"><path d="m3 7 9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4m-9 4v10M7.5 5l9 4"/></symbol>
+    <symbol id="icon-tag" viewBox="0 0 24 24"><path d="M20 3h-7L3 13a2 2 0 0 0 0 2.8l5.2 5.2a2 2 0 0 0 2.8 0L21 11V4a1 1 0 0 0-1-1z"/><circle cx="16.5" cy="7.5" r="1"/></symbol>
+    <symbol id="icon-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
+    <symbol id="icon-rates" viewBox="0 0 24 24"><path d="M4 8h16l-4-4M20 16H4l4 4"/></symbol>
+    <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+    <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></symbol>
+    <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="icon-logout" viewBox="0 0 24 24"><path d="M10 4H5v16h5m-1-8h12m-4-4 4 4-4 4"/></symbol>
+  </svg>
+  <noscript>请启用 JavaScript 后使用 Farshore。</noscript>
+  <div id="startup" class="startup" role="status">正在加载工作台…</div>
+  <section id="login-view" class="login-view" hidden>
+    <div class="login-card">
+      <a class="brand" href="/" aria-label="Farshore 远岸"><span class="brand-mark" aria-hidden="true"></span><span>Farshore <small>远岸</small></span></a>
+      <h1>进入工作台</h1>
+      <p class="login-intro">输入访问码，继续管理跨境商品与定价</p>
+      <form id="login-form">
+        <label>访问码<input name="code" type="password" autocomplete="current-password" maxlength="1024" required></label>
+        <p class="form-error" id="login-error" role="alert" hidden></p>
+        <button class="button primary" type="submit">登录 <svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+      </form>
+    </div>
+  </section>
+
+  <div id="workspace" class="workspace" hidden>
+    <aside class="sidebar">
+      <a href="#products" class="brand" aria-label="Farshore 远岸"><span class="brand-mark" aria-hidden="true"></span><span>Farshore <small>远岸</small></span></a>
+      <nav aria-label="工作台">
+        <a href="#products" data-view="products"><svg class="icon" aria-hidden="true"><use href="#icon-package"/></svg>商品档案</a>
+        <a href="#pricing" data-view="pricing"><svg class="icon" aria-hidden="true"><use href="#icon-tag"/></svg>商品定价</a>
+        <a href="#markets" data-view="markets"><svg class="icon" aria-hidden="true"><use href="#icon-globe"/></svg>市场与平台</a>
+        <a href="#rates" data-view="rates"><svg class="icon" aria-hidden="true"><use href="#icon-rates"/></svg>汇率</a>
+      </nav>
+      <button id="logout" class="button sidebar-action" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#icon-logout"/></svg>退出工作台</button>
+    </aside>
+
+    <main>
+      <div id="notice" class="notice" role="status" hidden></div>
+      <section id="products" class="view" aria-labelledby="products-title">
+        <header class="page-header">
+          <div><h1 id="products-title" tabindex="-1">商品档案</h1><p>管理商品资料、SKU 采购成本和默认物流参数</p></div>
+          <button type="button" class="button primary" data-action="new-product"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg>新建商品</button>
+        </header>
+        <dl class="metrics">
+          <div><dt>商品总数</dt><dd id="metric-products">0</dd></div>
+          <div><dt>SKU 总数</dt><dd id="metric-skus">0</dd></div>
+          <div><dt>已配置市场平台</dt><dd id="metric-markets">0</dd></div>
+        </dl>
+        <div class="surface">
+          <div class="surface-bar">
+            <h2 id="product-list-title">全部商品 <span id="product-count" class="count" aria-live="polite"></span></h2>
+            <label class="search"><svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg><input id="product-search" type="search" aria-label="搜索商品" placeholder="搜索名称、分类或 SKU"></label>
+          </div>
+          <div id="product-table" class="table-wrap" role="region" aria-labelledby="product-list-title" tabindex="0" hidden>
+            <table role="table">
+              <thead role="rowgroup"><tr role="row"><th scope="col">商品</th><th scope="col">分类</th><th scope="col" class="numeric">SKU</th><th scope="col">最近更新</th><th scope="col" class="actions-heading">操作</th></tr></thead>
+              <tbody id="product-rows" role="rowgroup"></tbody>
+            </table>
+          </div>
+          <div id="products-empty" class="empty catalog-empty" hidden>
+            <div class="empty-copy">
+              <h3 id="products-empty-title">还没有商品</h3>
+              <p id="products-empty-text">先填写商品资料和箱规，再为每个 SKU 录入采购成本</p>
+              <button type="button" class="button secondary" id="empty-new-product" data-action="new-product">添加第一个商品 <svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+              <button type="button" class="button secondary" id="clear-product-search" hidden>清除搜索</button>
+            </div>
+            <div class="parcel" aria-hidden="true"><span class="parcel-label"><i></i><i></i><i></i></span></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="pricing" class="view" aria-labelledby="pricing-title" hidden>
+        <header class="page-header"><div><h1 id="pricing-title" tabindex="-1">商品定价</h1><p>按 SKU 比较各平台的建议售价、成本和预计利润</p></div></header>
+        <div id="pricing-empty" class="surface empty" hidden>
+          <div class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#icon-tag"/></svg></div>
+          <h2>先添加一个商品</h2><p>定价需要 SKU 采购成本、外箱尺寸和装箱数</p>
+          <button type="button" class="button secondary" data-action="new-product">新建商品 <svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+        </div>
+        <div id="pricing-content" hidden>
+          <div class="surface selectors">
+            <label>商品<select id="quote-product"></select></label>
+            <label>SKU<select id="quote-sku"></select></label>
+          </div>
+          <p id="quote-status" class="quote-status" role="status" hidden></p>
+          <div id="quote-results" hidden>
+            <dl class="metrics quote-metrics">
+              <div><dt>单箱体积</dt><dd><span id="quote-cbm">0</span> <small>m³</small></dd></div>
+              <div><dt>装箱数</dt><dd><span id="quote-units">0</span> <small>件/箱</small></dd></div>
+              <div><dt>单件采购成本</dt><dd><span id="quote-purchase">0</span> <small>CNY</small></dd></div>
+            </dl>
+            <div class="surface">
+              <div class="surface-bar"><h2 id="quote-list-title">平台定价</h2><a href="#markets" class="button text-button">管理市场与平台 <svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg></a></div>
+              <div id="quote-table" class="table-wrap" role="region" aria-labelledby="quote-list-title" tabindex="0" hidden>
+                <table role="table">
+                  <thead role="rowgroup"><tr role="row"><th scope="col">市场 / 平台</th><th scope="col" class="numeric price-heading">建议售价</th><th scope="col" class="numeric">单件海运费</th><th scope="col" class="numeric">单件成本</th><th scope="col" class="numeric">平台费用</th><th scope="col" class="numeric">预计利润</th><th scope="col" class="numeric">售价利润率</th></tr></thead>
+                  <tbody id="quote-rows" role="rowgroup"></tbody>
+                </table>
+              </div>
+              <div id="no-profiles" class="empty compact" hidden><h3>还没有市场配置</h3><p>添加市场平台的币种、海运费和平台费率</p><button class="button secondary" type="button" data-action="new-market">添加市场平台</button></div>
+            </div>
+            <details class="formula">
+              <summary>查看定价公式</summary>
+              <p>单件海运费 = 外箱长 × 宽 × 高（cm³）÷ 1,000,000 × 该市场平台的每立方米海运费 ÷ 装箱数。</p>
+              <p>市场币种成本 =（采购成本 + 单件海运费）÷ 汇率 + 单件固定成本。建议售价 = 市场币种成本 ÷（1 − 平台费率 − 目标利润率），按市场金额小数位向上取整。</p>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <section id="markets" class="view" aria-labelledby="markets-title" hidden>
+        <header class="page-header">
+          <div><h1 id="markets-title" tabindex="-1">市场与平台</h1><p>为各销售渠道设置币种、海运费、平台费用和目标利润率</p></div>
+          <button class="button primary" type="button" data-action="new-market"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg>添加市场平台</button>
+        </header>
+        <div class="surface">
+          <div class="surface-bar"><h2 id="market-list-title">定价配置 <span id="market-count" class="count"></span></h2><a href="#rates" class="button text-button">管理汇率 <svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg></a></div>
+          <div id="market-table" class="table-wrap" role="region" aria-labelledby="market-list-title" tabindex="0" hidden>
+            <table role="table">
+              <thead role="rowgroup"><tr role="row"><th scope="col">市场 / 平台</th><th scope="col">币种</th><th scope="col" class="numeric">海运费（CNY/m³）</th><th scope="col" class="numeric">平台费率</th><th scope="col" class="numeric">固定成本</th><th scope="col" class="numeric">目标利润率</th><th scope="col" class="actions-heading">操作</th></tr></thead>
+              <tbody id="market-rows" role="rowgroup"></tbody>
+            </table>
+          </div>
+          <div id="markets-empty" class="empty" hidden>
+            <div class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#icon-globe"/></svg></div>
+            <h3>还没有市场配置</h3><p>同一市场内的各平台可以使用不同的定价参数</p>
+            <button class="button secondary" type="button" data-action="new-market">添加第一个市场平台 <svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+          </div>
+        </div>
+      </section>
+
+      <section id="rates" class="view" aria-labelledby="rates-title" hidden>
+        <header class="page-header">
+          <div><h1 id="rates-title" tabindex="-1">汇率</h1><p>平台按币种共享汇率，自动同步每 10 分钟从 Coinbase 尝试更新</p></div>
+          <button class="button primary" type="button" data-action="new-rate"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg>添加币种</button>
+        </header>
+        <div class="surface">
+          <div class="surface-bar"><h2 id="rate-list-title">币种汇率</h2><button id="sync-rates" class="button secondary" type="button" disabled>立即同步</button></div>
+          <div class="table-wrap" role="region" aria-labelledby="rate-list-title" tabindex="0">
+            <table role="table">
+              <thead role="rowgroup"><tr role="row"><th scope="col">币种</th><th scope="col" class="numeric">生效汇率（CNY）</th><th scope="col" class="numeric">手填汇率（CNY）</th><th scope="col">同步状态</th><th scope="col">最近成功同步</th><th scope="col" class="actions-heading">操作</th></tr></thead>
+              <tbody id="rate-rows" role="rowgroup"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="product-dialog" aria-labelledby="product-dialog-title">
+    <form id="product-form" class="dialog-form">
+      <header class="dialog-header"><h2 id="product-dialog-title">新建商品</h2><button class="button close-button" type="button" data-close="product-dialog" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button></header>
+      <nav class="section-nav" aria-label="商品表单分区">
+        <button class="button text-button" type="button" data-section="product-info">商品资料</button>
+        <button class="button text-button" type="button" data-section="product-cover">商品封面</button>
+        <button class="button text-button" type="button" data-section="product-logistics">默认物流</button>
+        <button class="button text-button" type="button" data-section="product-skus">SKU 信息</button>
+      </nav>
+      <div class="dialog-body">
+        <fieldset id="product-info" tabindex="-1">
+          <legend>商品资料（SPU）</legend>
+          <div class="fields">
+            <label>商品名称<input name="name" maxlength="120" required autofocus></label>
+            <label>分类<input name="category" maxlength="80"></label>
+            <label class="span-all">商品描述<textarea name="description" rows="3" maxlength="5000"></textarea></label>
+          </div>
+        </fieldset>
+        <fieldset id="product-cover" tabindex="-1">
+          <legend>商品封面</legend>
+          <div id="cover-upload" data-image-upload="商品封面"></div>
+        </fieldset>
+        <fieldset id="product-logistics" tabindex="-1">
+          <legend>默认物流</legend>
+          <p class="field-help">同一商品下的 SKU 默认使用这些参数</p>
+          <div id="spu-logistics"></div>
+        </fieldset>
+        <fieldset id="product-skus" tabindex="-1">
+          <legend>SKU 信息</legend>
+          <div id="sku-list"></div>
+          <button id="add-sku" class="button secondary" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg>添加 SKU</button>
+        </fieldset>
+      </div>
+      <p class="form-error dialog-error" id="product-error" role="alert" hidden></p>
+      <footer class="dialog-footer">
+        <button id="delete-product" class="button danger" type="button" hidden>删除商品</button>
+        <div class="footer-actions"><button class="button secondary" type="button" data-close="product-dialog">取消</button><button class="button primary" type="submit">保存商品</button></div>
+      </footer>
+    </form>
+  </dialog>
+
+  <template id="sku-template">
+    <div class="sku-block">
+      <div class="sku-header"><h3></h3><button class="button text-button" type="button" data-remove-sku>移除 SKU</button></div>
+      <div class="fields">
+        <label>SKU 编码<input data-sku="code" maxlength="80" required></label>
+        <label>SKU 名称<input data-sku="name" maxlength="120" required></label>
+        <label>单件采购成本（CNY）<input data-sku="cost" type="number" inputmode="decimal" step="any" min="0" max="100000000" required></label>
+        <label class="span-all">备注<textarea data-sku="notes" rows="2" maxlength="1000"></textarea></label>
+        <div class="span-all" data-image-upload="SKU 图片"></div>
+        <details class="span-all sku-overrides">
+          <summary>物流覆盖（可选）</summary>
+          <p class="field-help">留空即使用 SPU 默认值。覆盖一组尺寸时，请填写该组的长、宽、高。</p>
+          <div data-sku-logistics></div>
+        </details>
+      </div>
+    </div>
+  </template>
+
+  <template id="image-upload-template">
+    <div class="image-upload-tile">
+      <button class="image-dropzone" type="button">
+        <span class="image-upload-prompt" data-image-prompt>
+          <svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg>
+          点击或拖入
+        </span>
+        <img data-image-preview alt="" draggable="false" hidden>
+        <span class="image-upload-replace" data-image-replace aria-hidden="true" hidden>更换图片</span>
+      </button>
+      <button class="image-upload-remove" type="button" data-remove-image hidden>
+        <svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg>
+      </button>
+      <input type="file" accept="image/jpeg,image/png,image/gif" hidden>
+    </div>
+    <p class="image-filename" data-image-filename role="status" hidden></p>
+    <p class="form-error image-error" data-image-error role="alert" hidden></p>
+  </template>
+
+  <template id="logistics-template">
+      <div class="fields">
+        <label>单件重量（kg）<input data-logistics="weight" type="number" inputmode="decimal" step="any" min="0" max="100000"></label>
+        <label>装箱数（件/箱）<input data-logistics="unitsPerCarton" type="number" inputmode="numeric" step="1" min="1" max="1000000"></label>
+        <fieldset class="span-all dimensions"><legend>单件包装（cm）</legend><div class="fields">
+          <label>长<input data-logistics="package.length" type="number" inputmode="decimal" step="any" min="0" max="100000"></label>
+          <label>宽<input data-logistics="package.width" type="number" inputmode="decimal" step="any" min="0" max="100000"></label>
+          <label>高<input data-logistics="package.height" type="number" inputmode="decimal" step="any" min="0" max="100000"></label>
+        </div></fieldset>
+        <fieldset class="span-all dimensions"><legend>箱规 · 外箱尺寸（cm）</legend><div class="fields">
+          <label>长<input data-logistics="carton.length" type="number" inputmode="decimal" step="any" min="0" max="100000"></label>
+          <label>宽<input data-logistics="carton.width" type="number" inputmode="decimal" step="any" min="0" max="100000"></label>
+          <label>高<input data-logistics="carton.height" type="number" inputmode="decimal" step="any" min="0" max="100000"></label>
+        </div></fieldset>
+      </div>
+  </template>
+
+  <dialog id="market-dialog" class="market-dialog" aria-labelledby="market-dialog-title">
+    <form id="market-form" class="dialog-form">
+      <header class="dialog-header"><h2 id="market-dialog-title">添加市场平台</h2><button class="button close-button" type="button" data-close="market-dialog" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button></header>
+      <div class="dialog-body">
+        <div class="fields">
+          <label>市场名称<input name="name" maxlength="80" placeholder="如美国" required autofocus></label>
+          <label>平台名称<input name="platform" maxlength="80" placeholder="如 Amazon" required></label>
+          <label>币种<select name="currency" required></select></label>
+          <label>金额小数位<select name="decimals"><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label>
+          <label>海运费（CNY/m³）<input name="freightRate" type="number" inputmode="decimal" step="any" min="0" max="100000000" required></label>
+          <label>平台费率（售价 %）<input name="feePercent" type="number" inputmode="decimal" min="0" max="99.99" step="any" required></label>
+          <label>单件固定成本（市场币种）<input name="fixedFee" type="number" inputmode="decimal" min="0" max="100000000" step="any" required></label>
+          <label>目标利润率（售价 %）<input name="margin" type="number" inputmode="decimal" min="0" max="99.99" step="any" required></label>
+        </div>
+        <p class="field-help">固定成本可包含尾程运费、固定交易费等按件支出</p>
+      </div>
+      <p class="form-error dialog-error" id="market-error" role="alert" hidden></p>
+      <footer class="dialog-footer">
+        <button id="delete-market" class="button danger" type="button" hidden>删除配置</button>
+        <div class="footer-actions"><button class="button secondary" type="button" data-close="market-dialog">取消</button><button class="button primary" type="submit">保存配置</button></div>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="rate-dialog" class="market-dialog" aria-labelledby="rate-dialog-title">
+    <form id="rate-form" class="dialog-form">
+      <header class="dialog-header"><h2 id="rate-dialog-title">添加币种</h2><button class="button close-button" type="button" data-close="rate-dialog" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button></header>
+      <div class="dialog-body">
+        <div class="fields">
+          <label>币种代码<input name="currency" maxlength="3" pattern="[A-Za-z]{3}" placeholder="如 USD" required autofocus></label>
+          <label>手填汇率（CNY）<input name="manualRate" type="number" inputmode="decimal" min="0.00000001" max="100000000" step="any" aria-describedby="rate-help"></label>
+        </div>
+        <label class="exchange-toggle"><input name="autoSync" type="checkbox">自动同步</label>
+        <p id="rate-help" class="field-help">按 1 单位该币种折合多少 CNY 填写。开启自动同步时，手填值仅在该币种尚未成功同步时使用。关闭自动同步时使用手填值。</p>
+      </div>
+      <p class="form-error dialog-error" id="rate-error" role="alert" hidden></p>
+      <footer class="dialog-footer">
+        <div class="footer-actions"><button class="button secondary" type="button" data-close="rate-dialog">取消</button><button class="button primary" type="submit">保存汇率</button></div>
+      </footer>
+    </form>
+  </dialog>
+</body>
+</html>

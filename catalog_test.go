@@ -1,0 +1,30 @@
+package main
+
+import "testing"
+
+func TestQuoteRoundsUpAtCurrencyPrecision(t *testing.T) {
+	volume := cartonVolume(dimensions{60, 40, 50})
+	if floatValue(volume) != 0.12 {
+		t.Fatalf("unexpected carton volume: %v", volume)
+	}
+
+	profile := market{ExchangeRate: new(7.0), FreightRate: new(500.0), FeePercent: 15, FixedFee: 1.5, Margin: 20, Decimals: 2}
+	result := calculateQuote(25, 20, volume, profile).Amounts
+	if result == nil || result.FreightCNY != 3 || result.TotalLocal != 5.5 || result.Price != 8.47 || result.Profit != 1.6995 || result.ActualMargin < 20 {
+		t.Fatalf("unexpected quote: %+v", result)
+	}
+
+	profile = market{ExchangeRate: new(1.0), FreightRate: new(0.0), FeePercent: 49.99, Margin: 50, Decimals: 2}
+	if result := calculateQuote(0.001234, 20, volume, profile).Amounts; result == nil || result.Price != 12.34 {
+		t.Fatalf("unexpected quote for a price on an exact cent: %+v", result)
+	}
+	profile.FreightRate = nil
+	if result := calculateQuote(0.001234, 20, volume, profile); result.Amounts != nil {
+		t.Fatalf("unexpected quote for unconfigured freight: %+v", result.Amounts)
+	}
+	profile.FreightRate = new(0.0)
+	profile.ExchangeRate = nil
+	if result := calculateQuote(0.001234, 20, volume, profile); result.Amounts != nil {
+		t.Fatalf("unexpected quote for an unconfigured exchange rate: %+v", result.Amounts)
+	}
+}

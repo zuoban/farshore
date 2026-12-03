@@ -1,0 +1,869 @@
+"use strict";
+
+const byId = (id) => document.getElementById(id);
+const workspace = byId("workspace");
+const loginView = byId("login-view");
+const productDialog = byId("product-dialog");
+const marketDialog = byId("market-dialog");
+const rateDialog = byId("rate-dialog");
+const productForm = byId("product-form");
+const marketForm = byId("market-form");
+const rateForm = byId("rate-form");
+const syncRates = byId("sync-rates");
+const skuList = byId("sku-list");
+const coverUpload = byId("cover-upload");
+const quoteProduct = byId("quote-product");
+const quoteSKU = byId("quote-sku");
+const views = new Set(["products", "pricing", "markets", "rates"]);
+const state = {
+  products: [], markets: [], rates: [], view: "products", productId: 0, marketId: 0, rateRequest: 0, syncingRates: false,
+  productImages: new Map(), selectedProduct: 0, selectedSKU: "", quoteRequest: 0,
+};
+const numbers = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 8 });
+const dates = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium" });
+const rateDates = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "short" });
+const moneyFormats = [0, 1, 2, 3].map((digits) => new Intl.NumberFormat("zh-CN", {
+  minimumFractionDigits: digits, maximumFractionDigits: digits,
+}));
+
+function node(tag, value, className) {
+  const element = document.createElement(tag);
+  if (value !== undefined) element.textContent = value;
+  if (className) element.className = className;
+  return element;
+}
+
+function icon(name) {
+  const namespace = "http://www.w3.org/2000/svg";
+  const element = document.createElementNS(namespace, "svg");
+  const use = document.createElementNS(namespace, "use");
+  element.setAttribute("class", "icon");
+  element.setAttribute("aria-hidden", "true");
+  use.setAttribute("href", `#icon-${name}`);
+  element.append(use);
+  return element;
+}
+
+function button(text, action, id) {
+  const element = node("button", text, "button text-button");
+  element.type = "button";
+  element.dataset.action = action;
+  element.dataset.id = id;
+  return element;
+}
+
+function cell(row, value) {
+  const element = row.insertCell();
+  if (value instanceof Node) element.append(value);
+  else element.textContent = value;
+  return element;
+}
+
+function rowHeading(row, ...content) {
+  const heading = node("th", undefined, "row-heading");
+  heading.scope = "row";
+  heading.append(...content);
+  row.append(heading);
+}
+
+function renderRows(id, rows) {
+  const body = byId(id);
+  const headings = body.closest("table").tHead.rows[0].cells;
+  for (const row of rows.children) {
+    row.setAttribute("role", "row");
+    for (const [index, column] of Array.from(row.cells).entries()) {
+      column.setAttribute("role", column.tagName === "TH" ? "rowheader" : "cell");
+      if (column.tagName === "TH" || column.colSpan > 1) continue;
+      const heading = headings[index];
+      if (heading.classList.contains("actions-heading")) {
+        column.classList.add("row-actions");
+        continue;
+      }
+      column.classList.toggle("numeric", heading.classList.contains("numeric"));
+      const label = node("span", heading.textContent, "table-label");
+      label.setAttribute("aria-hidden", "true");
+      column.prepend(label);
+    }
+  }
+  body.replaceChildren(rows);
+}
+
+function message(element, value = "") {
+  element.textContent = value;
+  element.hidden = !value;
+}
+
+function notice(value = "", error = false) {
+  const element = byId("notice");
+  element.classList.toggle("error", error);
+  message(element, value);
+}
+
+async function request(path, options = {}) {
+  const init = { ...options };
+  if (options.body && !(options.body instanceof FormData)) {
+    init.headers = { "Content-Type": "application/json" };
+    init.body = JSON.stringify(options.body);
+  }
+  const response = await fetch(`/api${path}`, init);
+  if (response.status === 401 && path !== "/session") showLogin();
+  if (response.status === 204) return null;
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(payload?.error || `请求失败（${response.status}）`);
+  return payload;
+}
+
+function showLogin() {
+  state.quoteRequest++;
+  state.rateRequest++;
+  state.products = [];
+  state.markets = [];
+  state.rates = [];
+  state.selectedProduct = 0;
+  state.selectedSKU = "";
+  byId("product-rows").replaceChildren();
+  byId("market-rows").replaceChildren();
+  byId("rate-rows").replaceChildren();
+  byId("quote-rows").replaceChildren();
+  quoteProduct.replaceChildren();
+  quoteSKU.replaceChildren();
+  productForm.reset();
+  marketForm.reset();
+  rateForm.reset();
+  closeDialog(productDialog);
+  skuList.replaceChildren();
+  closeDialog(marketDialog);
+  closeDialog(rateDialog);
+  byId("startup").hidden = true;
+  workspace.hidden = true;
+  loginView.hidden = false;
+  byId("login-form").elements.code.focus();
+}
+
+async function start() {
+  const session = await request("/session");
+  byId("logout").hidden = !session.required;
+  if (!session.authenticated) {
+    showLogin();
+    return;
+  }
+  const [products, markets, rates] = await Promise.all([request("/products"), request("/markets"), request("/exchange-rates")]);
+  state.products = products;
+  state.markets = markets;
+  state.rates = rates;
+  byId("startup").hidden = true;
+  loginView.hidden = true;
+  workspace.hidden = false;
+  navigate();
+}
+
+function navigate(focusHeading = false) {
+  const hash = location.hash.slice(1);
+  state.view = views.has(hash) ? hash : "products";
+  for (const view of views) byId(view).hidden = view !== state.view;
+  for (const link of document.querySelectorAll("[data-view]")) {
+    if (link.dataset.view === state.view) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  const heading = byId(`${state.view}-title`);
+  document.title = `${heading.textContent} · Farshore 远岸`;
+  if (focusHeading) {
+    heading.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }
+  notice();
+  render();
+  if (state.view === "rates") refreshRates();
+}
+
+function render() {
+  if (state.view === "products") renderProducts();
+  if (state.view === "markets") renderMarkets();
+  if (state.view === "pricing") renderPricing();
+  if (state.view === "rates") renderRates();
+}
+
+function renderProducts() {
+  const search = byId("product-search").value.trim().toLocaleLowerCase();
+  const items = state.products.filter((item) => [item.name, item.category, ...item.skus.flatMap((entry) => [entry.code, entry.name])]
+    .some((value) => value.toLocaleLowerCase().includes(search)));
+  byId("metric-products").textContent = numbers.format(state.products.length);
+  byId("metric-skus").textContent = numbers.format(state.products.reduce((count, item) => count + item.skus.length, 0));
+  byId("metric-markets").textContent = numbers.format(state.markets.length);
+  byId("product-count").textContent = `${numbers.format(items.length)} 项`;
+  const rows = document.createDocumentFragment();
+  for (const item of items) {
+    const row = node("tr");
+    const name = node("div", undefined, "product-name");
+    if (item.images.length) {
+      const cover = node("img", undefined, "thumbnail");
+      cover.src = `/api/images/${item.images[0]}`;
+      cover.alt = "";
+      cover.loading = "lazy";
+      name.append(cover);
+    } else {
+      const placeholder = node("span", undefined, "thumbnail");
+      placeholder.append(icon("package"));
+      name.append(placeholder);
+    }
+    name.append(node("strong", item.name));
+    rowHeading(row, name);
+    cell(row, item.category || "—");
+    cell(row, numbers.format(item.skus.length));
+    const updated = node("time", dates.format(item.updatedAt));
+    updated.dateTime = new Date(item.updatedAt).toISOString();
+    cell(row, updated);
+    const actions = row.insertCell();
+    const edit = button("编辑", "edit-product", item.id);
+    const quote = button("定价", "quote-product", item.id);
+    edit.setAttribute("aria-label", `编辑 ${item.name}`);
+    quote.setAttribute("aria-label", `查看 ${item.name} 的定价`);
+    actions.append(edit, quote);
+    rows.append(row);
+  }
+  renderRows("product-rows", rows);
+  byId("product-table").hidden = !items.length;
+  const empty = byId("products-empty");
+  empty.hidden = Boolean(items.length);
+  empty.classList.toggle("is-searching", Boolean(search));
+  byId("products-empty-title").textContent = search ? "没有匹配的商品" : "还没有商品";
+  byId("products-empty-text").textContent = search ? "试试其他名称、分类或 SKU" : "先填写商品资料和箱规，再为每个 SKU 录入采购成本";
+  byId("empty-new-product").hidden = Boolean(search);
+  byId("clear-product-search").hidden = !search;
+}
+
+function renderMarkets() {
+  const rows = document.createDocumentFragment();
+  for (const profile of state.markets) {
+    const row = node("tr");
+    rowHeading(row, node("strong", profile.name), node("span", profile.platform, "muted"));
+    cell(row, profile.currency);
+    cell(row, profile.freightRate === null ? "待配置" : numbers.format(profile.freightRate));
+    cell(row, `${numbers.format(profile.feePercent)}%`);
+    cell(row, `${numbers.format(profile.fixedFee)} ${profile.currency}`);
+    cell(row, `${numbers.format(profile.margin)}%`);
+    const edit = button("编辑", "edit-market", profile.id);
+    edit.setAttribute("aria-label", `编辑 ${profile.name} / ${profile.platform}`);
+    cell(row, edit);
+    rows.append(row);
+  }
+  byId("market-count").textContent = `${numbers.format(state.markets.length)} 项`;
+  renderRows("market-rows", rows);
+  byId("market-table").hidden = !state.markets.length;
+  byId("markets-empty").hidden = Boolean(state.markets.length);
+}
+
+function renderRates() {
+  const rows = document.createDocumentFragment();
+  for (const rate of state.rates) {
+    const row = node("tr");
+    const fixed = rate.currency === "CNY";
+    const effective = rate.autoSync ? rate.syncedRate ?? rate.manualRate : rate.manualRate;
+    rowHeading(row, node("span", rate.currency, "currency-code"));
+    const amount = cell(row, effective === null ? "待同步" : node("strong", numbers.format(effective), "rate-value"));
+    if (effective !== null && rate.autoSync) {
+      amount.append(node("span", rate.syncedRate === null ? "手填备用" : "Coinbase", "muted"));
+    }
+    cell(row, fixed || rate.manualRate === null ? "—" : numbers.format(rate.manualRate));
+    const status = node("span", fixed ? "固定汇率" : "手动维护", "rate-status");
+    if (rate.autoSync) {
+      const failed = rate.attemptedAt > rate.syncedAt;
+      status.textContent = failed ? "最近同步未更新" : rate.syncedAt ? "自动同步" : "等待首次同步";
+      status.classList.add(!failed && rate.syncedAt ? "synced" : "pending");
+    }
+    cell(row, status);
+    if (rate.syncedAt) {
+      const time = node("time", rateDates.format(rate.syncedAt));
+      time.dateTime = new Date(rate.syncedAt).toISOString();
+      cell(row, time);
+    } else {
+      cell(row, "—");
+    }
+    const edit = button("编辑", "edit-rate", rate.currency);
+    edit.setAttribute("aria-label", `编辑 ${rate.currency} 汇率`);
+    cell(row, fixed ? "—" : edit);
+    rows.append(row);
+  }
+  renderRows("rate-rows", rows);
+  syncRates.disabled = state.syncingRates || !state.rates.some((rate) => rate.autoSync);
+}
+
+async function refreshRates() {
+  if (state.syncingRates || rateForm.dataset.busy) return;
+  const sequence = ++state.rateRequest;
+  try {
+    const rates = await request("/exchange-rates");
+    if (sequence !== state.rateRequest || workspace.hidden) return;
+    if (JSON.stringify(rates) === JSON.stringify(state.rates)) return;
+    state.rates = rates;
+    if (state.view === "rates") renderRates();
+  } catch (error) {
+    if (sequence === state.rateRequest && !workspace.hidden && state.view === "rates") notice(error.message, true);
+  }
+}
+
+function renderPricing() {
+  const item = state.products.find((product) => product.id === state.selectedProduct) || state.products[0];
+  byId("pricing-empty").hidden = Boolean(item);
+  byId("pricing-content").hidden = !item;
+  if (!item) {
+    state.quoteRequest++;
+    return;
+  }
+  state.selectedProduct = item.id;
+  const entry = item.skus.find((candidate) => candidate.code === state.selectedSKU) || item.skus[0];
+  state.selectedSKU = entry.code;
+  quoteProduct.replaceChildren(...state.products.map((product) => new Option(product.name, product.id)));
+  quoteProduct.value = item.id;
+  quoteSKU.replaceChildren(...item.skus.map((candidate) => new Option(
+    candidate.name === candidate.code ? candidate.code : `${candidate.code} · ${candidate.name}`, candidate.code,
+  )));
+  quoteSKU.value = entry.code;
+  loadQuotes(item.id, entry.code);
+}
+
+async function loadQuotes(id, code, refresh = false) {
+  const sequence = ++state.quoteRequest;
+  const status = byId("quote-status");
+  const results = byId("quote-results");
+  if (!refresh) {
+    results.hidden = true;
+    status.classList.remove("error");
+    message(status, "正在计算报价…");
+  }
+  results.setAttribute("aria-busy", "true");
+  try {
+    const { cartonCbm, unitsPerCarton, purchaseCost, quotes } = await request(`/products/${id}/quotes?${new URLSearchParams({ sku: code })}`);
+    if (sequence !== state.quoteRequest) return;
+    byId("quote-cbm").textContent = numbers.format(cartonCbm);
+    byId("quote-units").textContent = numbers.format(unitsPerCarton);
+    byId("quote-purchase").textContent = numbers.format(purchaseCost);
+    const rows = document.createDocumentFragment();
+    for (const quote of quotes) {
+      const { market, amounts } = quote;
+      const row = node("tr");
+      const labels = [node("strong", market.name), node("span", market.platform, "muted")];
+      if (market.exchangeRate !== null) labels.push(node("span", `1 ${market.currency} = ${numbers.format(market.exchangeRate)} CNY`, "muted"));
+      rowHeading(row, ...labels);
+      if (amounts) {
+        const money = (value) => `${moneyFormats[market.decimals].format(value)} ${market.currency}`;
+        cell(row, node("strong", money(amounts.price), "price-value"));
+        cell(row, `${numbers.format(amounts.freightCny)} CNY`);
+        cell(row, money(amounts.totalLocal));
+        cell(row, money(amounts.platformFee));
+        cell(row, money(amounts.profit));
+        cell(row, `${moneyFormats[2].format(amounts.actualMargin)}%`);
+      } else {
+        const actions = row.insertCell();
+        actions.colSpan = 6;
+        actions.className = "quote-setup";
+        if (market.freightRate === null) {
+          const edit = button("配置海运费", "edit-market", market.id);
+          edit.append(icon("arrow"));
+          actions.append(edit);
+        }
+        if (market.exchangeRate === null) {
+          const link = node("a", `维护 ${market.currency} 汇率`, "button text-button");
+          link.href = "#rates";
+          link.append(icon("arrow"));
+          actions.append(link);
+        }
+      }
+      rows.append(row);
+    }
+    renderRows("quote-rows", rows);
+    byId("no-profiles").hidden = Boolean(quotes.length);
+    byId("quote-table").hidden = !quotes.length;
+    results.hidden = false;
+    message(status);
+  } catch (error) {
+    if (sequence === state.quoteRequest) {
+      status.classList.add("error");
+      message(status, error.message);
+    }
+  } finally {
+    if (sequence === state.quoteRequest) results.removeAttribute("aria-busy");
+  }
+}
+
+function openProduct(item) {
+  state.productId = item?.id || 0;
+  productForm.reset();
+  clearImages();
+  skuList.replaceChildren();
+  message(byId("product-error"));
+  byId("product-dialog-title").textContent = item ? "编辑商品" : "新建商品";
+  byId("delete-product").hidden = !item;
+  fillForm(productForm, item || {}, ["name", "category", "description"]);
+  mountLogistics(byId("spu-logistics"), item?.logistics, true);
+  const coverId = item?.images[0];
+  if (coverId) setProductImage(coverUpload, { id: coverId, url: `/api/images/${coverId}` });
+  for (const entry of item?.skus || [{}]) addSKU(entry);
+  productDialog.showModal();
+  productDialog.querySelector(".dialog-body").scrollTop = 0;
+}
+
+function addSKU(entry = {}) {
+  if (skuList.children.length >= 100) return;
+  const block = byId("sku-template").content.firstElementChild.cloneNode(true);
+  for (const field of block.querySelectorAll("[data-sku]")) {
+    field.value = entry[field.dataset.sku] ?? "";
+  }
+  mountLogistics(block.querySelector("[data-sku-logistics]"), entry.overrides, false);
+  const upload = block.querySelector("[data-image-upload]");
+  mountImageUpload(upload);
+  if (entry.imageId) {
+    setProductImage(upload, { id: entry.imageId, url: `/api/images/${entry.imageId}` });
+  }
+  skuList.append(block);
+  updateSKULabels();
+  return block;
+}
+
+function updateSKULabels() {
+  Array.from(skuList.children).forEach((block, index) => {
+    block.querySelector("h3").textContent = `SKU ${index + 1}`;
+    block.querySelector("[data-remove-sku]").hidden = skuList.children.length === 1;
+  });
+  byId("add-sku").disabled = skuList.children.length >= 100;
+}
+
+function clearImages() {
+  for (const upload of productForm.querySelectorAll("[data-image-upload]")) {
+    setProductImage(upload);
+  }
+}
+
+function setProductImage(upload, image = null) {
+  const previous = state.productImages.get(upload);
+  if (previous?.file) URL.revokeObjectURL(previous.url);
+  if (image) state.productImages.set(upload, image);
+  else state.productImages.delete(upload);
+
+  const label = upload.dataset.imageUpload;
+  const tile = upload.querySelector(".image-upload-tile");
+  const picker = upload.querySelector(".image-dropzone");
+  const preview = upload.querySelector("[data-image-preview]");
+  if (image) preview.src = image.url;
+  else preview.removeAttribute("src");
+  preview.hidden = !image;
+  upload.querySelector("[data-image-prompt]").hidden = Boolean(image);
+  upload.querySelector("[data-image-replace]").hidden = !image;
+  upload.querySelector("[data-remove-image]").hidden = !image;
+  const action = `${image ? "更换" : "添加"}${label}`;
+  picker.setAttribute("aria-label", `点击或拖入图片以${action}`);
+  picker.title = `${action}（JPG、PNG、GIF，最大 5 MB）`;
+  tile.classList.remove("is-dragging");
+  message(upload.querySelector("[data-image-filename]"), image?.file?.name);
+  message(upload.querySelector("[data-image-error]"));
+}
+
+function isFileDrag(event) {
+  const transfer = event.dataTransfer;
+  return transfer && (transfer.files.length > 0 || Array.from(transfer.types).includes("Files"));
+}
+
+function mountImageUpload(upload) {
+  upload.append(byId("image-upload-template").content.cloneNode(true));
+  const tile = upload.querySelector(".image-upload-tile");
+  const input = upload.querySelector("input");
+  const picker = upload.querySelector(".image-dropzone");
+  const remove = upload.querySelector("[data-remove-image]");
+  remove.setAttribute("aria-label", `移除${upload.dataset.imageUpload}`);
+  setProductImage(upload);
+
+  picker.addEventListener("click", () => input.click());
+  input.addEventListener("change", () => {
+    const files = Array.from(input.files);
+    input.value = "";
+    if (files.length) selectProductImage(upload, files);
+  });
+  remove.addEventListener("click", () => {
+    setProductImage(upload);
+    picker.focus();
+  });
+  for (const type of ["dragenter", "dragover"]) {
+    tile.addEventListener(type, (event) => {
+      if (!isFileDrag(event)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = picker.disabled ? "none" : "copy";
+      tile.classList.toggle("is-dragging", !picker.disabled);
+    });
+  }
+  tile.addEventListener("dragleave", (event) => {
+    if (!tile.contains(event.relatedTarget)) tile.classList.remove("is-dragging");
+  });
+  tile.addEventListener("drop", (event) => {
+    tile.classList.remove("is-dragging");
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    selectProductImage(upload, event.dataTransfer.files);
+  });
+}
+
+function selectProductImage(upload, files) {
+  if (productForm.dataset.busy) return;
+  const [file] = files;
+  const error = files.length === 1 ? imageError(file) :
+    files.length ? "每次只能添加一张图片" : "请拖入一张图片文件";
+  if (error) {
+    message(upload.querySelector("[data-image-error]"), error);
+    return;
+  }
+  setProductImage(upload, { file, url: URL.createObjectURL(file) });
+}
+
+function openMarket(profile) {
+  state.marketId = profile?.id || 0;
+  marketForm.reset();
+  message(byId("market-error"));
+  byId("market-dialog-title").textContent = profile ? "编辑市场平台" : "添加市场平台";
+  byId("delete-market").hidden = !profile;
+  marketForm.elements.currency.replaceChildren(new Option("请选择币种", ""),
+    ...state.rates.map((rate) => new Option(rate.currency, rate.currency)));
+  fillForm(marketForm, profile || { decimals: 2, feePercent: 0, fixedFee: 0, margin: 0 },
+    ["name", "platform", "currency", "freightRate", "feePercent", "fixedFee", "margin", "decimals"]);
+  marketDialog.showModal();
+  marketDialog.querySelector(".dialog-body").scrollTop = 0;
+}
+
+function openRate(rate) {
+  rateForm.reset();
+  message(byId("rate-error"));
+  byId("rate-dialog-title").textContent = rate ? `编辑 ${rate.currency} 汇率` : "添加币种";
+  fillForm(rateForm, rate || {}, ["currency", "manualRate"]);
+  rateForm.elements.currency.readOnly = Boolean(rate);
+  rateForm.elements.autoSync.checked = rate?.autoSync ?? true;
+  rateForm.elements.manualRate.required = !rateForm.elements.autoSync.checked;
+  rateDialog.showModal();
+  (rate ? rateForm.elements.manualRate : rateForm.elements.currency).focus();
+}
+
+function fillForm(form, values, names) {
+  for (const name of names) form.elements.namedItem(name).value = values[name] ?? "";
+}
+
+function mountLogistics(container, values = {}, required) {
+  const layout = byId("logistics-template").content.cloneNode(true);
+  for (const field of layout.querySelectorAll("[data-logistics]")) {
+    const [key, dimension] = field.dataset.logistics.split(".");
+    field.value = (dimension ? values[key]?.[dimension] : values[key]) ?? "";
+    field.required = required;
+  }
+  container.replaceChildren(layout);
+}
+
+function readLogistics(container) {
+  const values = {};
+  const reject = (field, text) => {
+    const details = field.closest("details");
+    if (details) details.open = true;
+    field.focus();
+    throw new Error(text);
+  };
+  for (const field of container.querySelectorAll("[data-logistics]")) {
+    if (!field.value) continue;
+    if (field.valueAsNumber <= 0) reject(field, "重量、尺寸和装箱数须大于零");
+    const [key, dimension] = field.dataset.logistics.split(".");
+    if (dimension) (values[key] ??= {})[dimension] = field.valueAsNumber;
+    else values[key] = field.valueAsNumber;
+  }
+  for (const field of container.querySelectorAll("[data-logistics]")) {
+    const [key, dimension] = field.dataset.logistics.split(".");
+    if (dimension && values[key] && !field.value) {
+      const label = field.closest("fieldset").querySelector("legend").textContent;
+      reject(field, `请填写「${label}」的长、宽、高`);
+    }
+  }
+  return values;
+}
+
+function productPayload() {
+  const fields = productForm.elements;
+  const payload = new FormData();
+  const cover = state.productImages.get(coverUpload);
+  const skus = Array.from(skuList.children, (block, index) => {
+    const image = state.productImages.get(block.querySelector("[data-image-upload]"));
+    const entry = {
+      imageId: image?.id ?? 0,
+      overrides: readLogistics(block.querySelector("[data-sku-logistics]")),
+    };
+    for (const field of block.querySelectorAll("[data-sku]")) {
+      entry[field.dataset.sku] = field.type === "number" ? field.valueAsNumber : field.value;
+    }
+    if (image?.file) payload.append(`sku-image-${index}`, image.file);
+    return entry;
+  });
+  payload.append("product", JSON.stringify({
+    name: fields.name.value, category: fields.category.value, description: fields.description.value,
+    logistics: readLogistics(byId("spu-logistics")), skus,
+    images: cover?.id ? [cover.id] : [],
+  }));
+  if (cover?.file) payload.append("images", cover.file);
+  return payload;
+}
+
+function marketPayload() {
+  const fields = marketForm.elements;
+  return {
+    name: fields.name.value, platform: fields.platform.value, currency: fields.currency.value,
+    freightRate: fields.freightRate.valueAsNumber,
+    feePercent: fields.feePercent.valueAsNumber,
+    fixedFee: fields.fixedFee.valueAsNumber, margin: fields.margin.valueAsNumber, decimals: Number(fields.decimals.value),
+  };
+}
+
+function closeDialog(dialog) {
+  dialog.close();
+  if (dialog === productDialog) clearImages();
+}
+
+async function submitDialog(form, errorElement, handler) {
+  if (form.dataset.busy) return;
+  form.dataset.busy = "true";
+  const buttons = Array.from(form.querySelectorAll("button:not(:disabled)"));
+  buttons.forEach((element) => { element.disabled = true; });
+  message(errorElement);
+  try {
+    await handler();
+  } catch (error) {
+    message(errorElement, error.message);
+  } finally {
+    delete form.dataset.busy;
+    buttons.forEach((element) => { element.disabled = false; });
+  }
+}
+
+function upsert(list, value, compare) {
+  return [...list.filter((item) => item.id !== value.id), value].sort(compare);
+}
+
+function productSort(left, right) {
+  return right.updatedAt - left.updatedAt || right.id - left.id;
+}
+
+function marketSort(left, right) {
+  return left.name.localeCompare(right.name) || left.platform.localeCompare(right.platform) || left.id - right.id;
+}
+
+document.addEventListener("click", (event) => {
+  const target = event.target.closest("button");
+  if (!target) return;
+  if (target.dataset.close) closeDialog(byId(target.dataset.close));
+  if (target.dataset.section) {
+    const section = byId(target.dataset.section);
+    section.focus({ preventScroll: true });
+    section.scrollIntoView({ block: "start" });
+  }
+  const id = Number(target.dataset.id);
+  switch (target.dataset.action) {
+    case "new-product": openProduct(); break;
+    case "edit-product": openProduct(state.products.find((item) => item.id === id)); break;
+    case "new-market": openMarket(); break;
+    case "edit-market": openMarket(state.markets.find((item) => item.id === id)); break;
+    case "new-rate": openRate(); break;
+    case "edit-rate": openRate(state.rates.find((rate) => rate.currency === target.dataset.id)); break;
+    case "quote-product":
+      state.selectedProduct = id;
+      state.selectedSKU = "";
+      location.hash = "pricing";
+      break;
+  }
+});
+
+for (const dialog of [productDialog, marketDialog, rateDialog]) {
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    if (!dialog.querySelector("form").dataset.busy) closeDialog(dialog);
+  });
+}
+
+byId("add-sku").addEventListener("click", () => addSKU()?.querySelector("input").focus());
+skuList.addEventListener("click", (event) => {
+  if (!event.target.closest("[data-remove-sku]") || skuList.children.length <= 1) return;
+  const block = event.target.closest(".sku-block");
+  setProductImage(block.querySelector("[data-image-upload]"));
+  block.remove();
+  updateSKULabels();
+  byId("add-sku").focus();
+});
+
+productForm.addEventListener("invalid", (event) => {
+  const details = event.target.closest(".sku-overrides");
+  if (details) details.open = true;
+}, true);
+
+function imageError(file) {
+  if (file.size > 5 * 1024 * 1024) return "单张图片最多 5 MB";
+  const accepted = file.type ? ["image/jpeg", "image/png", "image/gif"].includes(file.type) : /\.(jpe?g|png|gif)$/i.test(file.name);
+  if (!file.size || !accepted) return "请上传 JPG、PNG 或 GIF 图片";
+  return "";
+}
+
+for (const type of ["dragover", "drop"]) {
+  document.addEventListener(type, (event) => {
+    if (event.defaultPrevented || !productDialog.open || !isFileDrag(event)) return;
+    event.preventDefault();
+    if (event.type === "dragover") event.dataTransfer.dropEffect = "none";
+  });
+}
+
+productForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  submitDialog(productForm, byId("product-error"), async () => {
+    const id = state.productId;
+    const item = await request(id ? `/products/${id}` : "/products", {
+      method: id ? "PUT" : "POST", body: productPayload(),
+    });
+    state.products = upsert(state.products, item, productSort);
+    if (state.view === "pricing" && !id) state.selectedProduct = item.id;
+    closeDialog(productDialog);
+    render();
+    notice("商品已保存");
+  });
+});
+
+rateForm.elements.autoSync.addEventListener("change", () => {
+  rateForm.elements.manualRate.required = !rateForm.elements.autoSync.checked;
+});
+
+rateForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  submitDialog(rateForm, byId("rate-error"), async () => {
+    const { currency, manualRate, autoSync } = rateForm.elements;
+    const code = currency.value.trim().toUpperCase();
+    if (!currency.readOnly && state.rates.some((rate) => rate.currency === code)) {
+      throw new Error("该币种已存在，请在汇率列表中编辑");
+    }
+    ++state.rateRequest;
+    const rate = await request(`/exchange-rates/${encodeURIComponent(code)}`, {
+      method: "PUT", body: { manualRate: manualRate.value ? manualRate.valueAsNumber : null, autoSync: autoSync.checked },
+    });
+    state.rates = [...state.rates.filter((item) => item.currency !== rate.currency), rate]
+      .sort((left, right) => left.currency.localeCompare(right.currency));
+    closeDialog(rateDialog);
+    render();
+    notice("汇率已保存");
+  });
+});
+
+syncRates.addEventListener("click", async () => {
+  if (state.syncingRates || rateForm.dataset.busy) return;
+  const sequence = ++state.rateRequest;
+  state.syncingRates = true;
+  syncRates.disabled = true;
+  syncRates.textContent = "正在同步…";
+  notice();
+  try {
+    const rates = await request("/exchange-rates/sync", { method: "POST" });
+    if (sequence !== state.rateRequest || workspace.hidden) return;
+    state.rates = rates;
+    const updated = rates.some((rate) => rate.autoSync && rate.attemptedAt > rate.syncedAt);
+    if (state.view === "rates") notice(updated ? "同步结束，部分币种未更新。" : "汇率已同步");
+  } catch (error) {
+    if (sequence === state.rateRequest && !workspace.hidden && state.view === "rates") notice(error.message, true);
+  } finally {
+    state.syncingRates = false;
+    syncRates.textContent = "立即同步";
+    if (!workspace.hidden && state.view === "rates") {
+      renderRates();
+      await refreshRates();
+    }
+  }
+});
+
+marketForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  submitDialog(marketForm, byId("market-error"), async () => {
+    const id = state.marketId;
+    const profile = await request(id ? `/markets/${id}` : "/markets", {
+      method: id ? "PUT" : "POST", body: marketPayload(),
+    });
+    state.markets = upsert(state.markets, profile, marketSort);
+    closeDialog(marketDialog);
+    render();
+    notice("市场配置已保存");
+  });
+});
+
+byId("delete-product").addEventListener("click", () => {
+  const item = state.products.find((product) => product.id === state.productId);
+  if (!item || !window.confirm(`删除「${item.name}」及其 SKU 和图片？此操作无法撤销。`)) return;
+  submitDialog(productForm, byId("product-error"), async () => {
+    await request(`/products/${item.id}`, { method: "DELETE" });
+    state.products = state.products.filter((product) => product.id !== item.id);
+    closeDialog(productDialog);
+    render();
+    notice("商品已删除");
+  });
+});
+
+byId("delete-market").addEventListener("click", () => {
+  const profile = state.markets.find((market) => market.id === state.marketId);
+  if (!profile || !window.confirm(`删除「${profile.name} / ${profile.platform}」的定价配置？`)) return;
+  submitDialog(marketForm, byId("market-error"), async () => {
+    await request(`/markets/${profile.id}`, { method: "DELETE" });
+    state.markets = state.markets.filter((market) => market.id !== profile.id);
+    closeDialog(marketDialog);
+    render();
+    notice("市场配置已删除");
+  });
+});
+
+byId("login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const submit = form.querySelector("button");
+  if (submit.disabled) return;
+  submit.disabled = true;
+  message(byId("login-error"));
+  try {
+    await request("/session", { method: "POST", body: { code: form.elements.code.value } });
+    form.reset();
+    await start();
+  } catch (error) {
+    message(byId("login-error"), error.message);
+  } finally {
+    submit.disabled = false;
+  }
+});
+
+byId("logout").addEventListener("click", async () => {
+  try {
+    await request("/session", { method: "DELETE" });
+    showLogin();
+  } catch (error) {
+    notice(error.message, true);
+  }
+});
+
+quoteProduct.addEventListener("change", () => {
+  state.selectedProduct = Number(quoteProduct.value);
+  state.selectedSKU = "";
+  renderPricing();
+});
+quoteSKU.addEventListener("change", () => {
+  state.selectedSKU = quoteSKU.value;
+  loadQuotes(state.selectedProduct, state.selectedSKU);
+});
+byId("product-search").addEventListener("input", renderProducts);
+byId("clear-product-search").addEventListener("click", () => {
+  const search = byId("product-search");
+  search.value = "";
+  search.focus();
+  renderProducts();
+});
+window.addEventListener("hashchange", () => {
+  if (!workspace.hidden) navigate(true);
+});
+window.setInterval(() => {
+  if (workspace.hidden || document.hidden) return;
+  if (state.view === "rates") refreshRates();
+  if (state.view === "pricing" && state.selectedProduct && state.selectedSKU) {
+    loadQuotes(state.selectedProduct, state.selectedSKU, true);
+  }
+}, 60 * 1000);
+mountImageUpload(coverUpload);
+start().catch((error) => {
+  byId("startup").textContent = `无法加载工作台。${error.message}，请刷新页面重试。`;
+});

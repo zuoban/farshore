@@ -1,0 +1,237 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"math/big"
+	"regexp"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+const (
+	maxSKUs            = 100
+	maxImageSize       = 5 << 20
+	maxJSONSize        = 256 << 10
+	maxProductJSONSize = 1 << 20
+	maxProductFormSize = 50 << 20
+)
+
+var currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
+
+type dimensions struct {
+	Length float64 `json:"length"`
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
+}
+
+func (size dimensions) valid() bool {
+	return positive(size.Length, 100000) && positive(size.Width, 100000) && positive(size.Height, 100000)
+}
+
+type logistics struct {
+	Weight         float64    `json:"weight"`
+	Package        dimensions `json:"package"`
+	Carton         dimensions `json:"carton"`
+	UnitsPerCarton int        `json:"unitsPerCarton"`
+}
+
+func (values logistics) valid() bool {
+	return positive(values.Weight, 100000) && values.Package.valid() && values.Carton.valid() &&
+		values.UnitsPerCarton >= 1 && values.UnitsPerCarton <= 1000000
+}
+
+type logisticsOverrides struct {
+	Weight         *float64    `json:"weight,omitempty"`
+	Package        *dimensions `json:"package,omitempty"`
+	Carton         *dimensions `json:"carton,omitempty"`
+	UnitsPerCarton *int        `json:"unitsPerCarton,omitempty"`
+}
+
+func (override logisticsOverrides) apply(values logistics) logistics {
+	if override.Weight != nil {
+		values.Weight = *override.Weight
+	}
+	if override.Package != nil {
+		values.Package = *override.Package
+	}
+	if override.Carton != nil {
+		values.Carton = *override.Carton
+	}
+	if override.UnitsPerCarton != nil {
+		values.UnitsPerCarton = *override.UnitsPerCarton
+	}
+	return values
+}
+
+type sku struct {
+	Code      string             `json:"code"`
+	Name      string             `json:"name"`
+	Cost      float64            `json:"cost"`
+	Notes     string             `json:"notes"`
+	ImageID   int64              `json:"imageId"`
+	Overrides logisticsOverrides `json:"overrides"`
+}
+
+type product struct {
+	ID          int64     `json:"id"`
+	Name        string    `json:"name"`
+	Category    string    `json:"category"`
+	Description string    `json:"description"`
+	Logistics   logistics `json:"logistics"`
+	SKUs        []sku     `json:"skus"`
+	Images      []int64   `json:"images"`
+	UpdatedAt   int64     `json:"updatedAt"`
+}
+
+func (item *product) validate() error {
+	item.Name = strings.TrimSpace(item.Name)
+	item.Category = strings.TrimSpace(item.Category)
+	item.Description = strings.TrimSpace(item.Description)
+	if item.Name == "" || !fits(item.Name, 120) || !fits(item.Category, 80) || !fits(item.Description, 5000) {
+		return errors.New("请输入有效的商品名称（最多 120 字），并检查分类和描述长度")
+	}
+	if !item.Logistics.valid() {
+		return errors.New("请检查 SPU 的默认重量、尺寸和装箱数")
+	}
+	if len(item.SKUs) == 0 || len(item.SKUs) > maxSKUs {
+		return errors.New("每个商品需要 1–100 个 SKU")
+	}
+	codes := make(map[string]bool, len(item.SKUs))
+	for index := range item.SKUs {
+		entry := &item.SKUs[index]
+		entry.Code = strings.TrimSpace(entry.Code)
+		entry.Name = strings.TrimSpace(entry.Name)
+		entry.Notes = strings.TrimSpace(entry.Notes)
+		code := strings.ToUpper(entry.Code)
+		if code == "" || !fits(entry.Code, 80) || codes[code] {
+			return fmt.Errorf("第 %d 个 SKU 的编码为空、重复或超长", index+1)
+		}
+		if entry.Name == "" || !fits(entry.Name, 120) || !fits(entry.Notes, 1000) || !between(entry.Cost, 0, 100000000) {
+			return fmt.Errorf("请检查 SKU %s 的名称、备注或单件采购成本", entry.Code)
+		}
+		if entry.ImageID < 0 || !entry.Overrides.apply(item.Logistics).valid() {
+			return fmt.Errorf("请检查 SKU %s 的图片或物流覆盖值", entry.Code)
+		}
+		codes[code] = true
+	}
+	return nil
+}
+
+type market struct {
+	ID           int64    `json:"id"`
+	Name         string   `json:"name"`
+	Platform     string   `json:"platform"`
+	Currency     string   `json:"currency"`
+	ExchangeRate *float64 `json:"exchangeRate"`
+	FreightRate  *float64 `json:"freightRate"`
+	FeePercent   float64  `json:"feePercent"`
+	FixedFee     float64  `json:"fixedFee"`
+	Margin       float64  `json:"margin"`
+	Decimals     int      `json:"decimals"`
+}
+
+func (profile *market) validate() error {
+	profile.Name = strings.TrimSpace(profile.Name)
+	profile.Platform = strings.TrimSpace(profile.Platform)
+	profile.Currency = strings.ToUpper(strings.TrimSpace(profile.Currency))
+	if profile.Name == "" || profile.Platform == "" || !fits(profile.Name, 80) || !fits(profile.Platform, 80) {
+		return errors.New("请输入市场和平台名称（最多 80 字）")
+	}
+	if !currencyCode.MatchString(profile.Currency) || !between(profile.FixedFee, 0, 100000000) ||
+		profile.Decimals < 0 || profile.Decimals > 3 {
+		return errors.New("请检查币种、固定成本和金额小数位")
+	}
+	if profile.FreightRate == nil || !between(*profile.FreightRate, 0, 100000000) {
+		return errors.New("请输入有效的海运费（CNY/m³）")
+	}
+	if !between(profile.FeePercent, 0, 99.99) || !between(profile.Margin, 0, 99.99) ||
+		profile.FeePercent+profile.Margin > 99.99 {
+		return errors.New("平台费率和目标利润率须为非负数，合计最多 99.99%")
+	}
+	return nil
+}
+
+type quote struct {
+	Market  market        `json:"market"`
+	Amounts *quoteAmounts `json:"amounts"`
+}
+
+type quoteAmounts struct {
+	FreightCNY   float64 `json:"freightCny"`
+	TotalLocal   float64 `json:"totalLocal"`
+	Price        float64 `json:"price"`
+	PlatformFee  float64 `json:"platformFee"`
+	Profit       float64 `json:"profit"`
+	ActualMargin float64 `json:"actualMargin"`
+}
+
+func cartonVolume(carton dimensions) *big.Rat {
+	volume := decimal(carton.Length)
+	volume.Mul(volume, decimal(carton.Width))
+	volume.Mul(volume, decimal(carton.Height))
+	return volume.Quo(volume, big.NewRat(1_000_000, 1))
+}
+
+func calculateQuote(cost float64, unitsPerCarton int, volume *big.Rat, profile market) quote {
+	result := quote{Market: profile}
+	if profile.FreightRate == nil || profile.ExchangeRate == nil {
+		return result
+	}
+	freight := new(big.Rat).Mul(volume, decimal(*profile.FreightRate))
+	freight.Quo(freight, big.NewRat(int64(unitsPerCarton), 1))
+	landed := new(big.Rat).Add(decimal(cost), freight)
+	total := new(big.Rat).Quo(landed, decimal(*profile.ExchangeRate))
+	total.Add(total, decimal(profile.FixedFee))
+	hundred := big.NewRat(100, 1)
+	availablePercent := new(big.Rat).Sub(hundred, decimal(profile.FeePercent))
+	availablePercent.Sub(availablePercent, decimal(profile.Margin))
+	unrounded := new(big.Rat).Mul(total, hundred)
+	unrounded.Quo(unrounded, availablePercent)
+	scale := big.NewInt(int64(math.Pow10(profile.Decimals)))
+	minorUnits := new(big.Rat).Mul(unrounded, new(big.Rat).SetInt(scale))
+	whole, remainder := new(big.Int), new(big.Int)
+	whole.QuoRem(minorUnits.Num(), minorUnits.Denom(), remainder)
+	if remainder.Sign() > 0 {
+		whole.Add(whole, big.NewInt(1))
+	}
+	price := new(big.Rat).SetFrac(whole, scale)
+	fee := new(big.Rat).Mul(price, decimal(profile.FeePercent))
+	fee.Quo(fee, hundred)
+	profit := new(big.Rat).Sub(price, total)
+	profit.Sub(profit, fee)
+	margin := new(big.Rat)
+	if price.Sign() > 0 {
+		margin.Quo(profit, price)
+		margin.Mul(margin, hundred)
+	}
+	result.Amounts = &quoteAmounts{
+		FreightCNY: floatValue(freight), TotalLocal: floatValue(total), Price: floatValue(price),
+		PlatformFee: floatValue(fee), Profit: floatValue(profit), ActualMargin: floatValue(margin),
+	}
+	return result
+}
+
+func decimal(value float64) *big.Rat {
+	number, _ := new(big.Rat).SetString(strconv.FormatFloat(value, 'f', -1, 64))
+	return number
+}
+
+func floatValue(value *big.Rat) float64 {
+	number, _ := value.Float64()
+	return number
+}
+
+func fits(value string, length int) bool {
+	return utf8.ValidString(value) && utf8.RuneCountInString(value) <= length
+}
+
+func between(value, minimum, maximum float64) bool {
+	return value >= minimum && value <= maximum
+}
+
+func positive(value, maximum float64) bool {
+	return value > 0 && value <= maximum
+}

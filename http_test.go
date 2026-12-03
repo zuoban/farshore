@@ -1,0 +1,264 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"image"
+	"image/png"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+type exchangeTransport func(*http.Request) (*http.Response, error)
+
+func (transport exchangeTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	return transport(request)
+}
+
+func TestCatalogAccessAndPersistence(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "catalog.sqlite")
+	data, err := openStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { data.db.Close() })
+	providerCalls := 0
+	providerStatus := http.StatusOK
+	client := &http.Client{Transport: exchangeTransport(func(request *http.Request) (*http.Response, error) {
+		providerCalls++
+		if request.Method != http.MethodGet || request.URL.String() != publicExchangeURL {
+			t.Fatalf("unexpected provider request: %s %s", request.Method, request.URL)
+		}
+		return &http.Response{StatusCode: providerStatus, Body: io.NopCloser(strings.NewReader(
+			`{"data":{"currency":"CNY","rates":{"USD":"0.125","JPY":"20","AAA":"NaN"}}}`,
+		))}, nil
+	})}
+	rates := &exchangeRates{client: client, data: data}
+	router, err := newRouter(data, newAccess("test-code", false), rates)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	send := func(method, path, mediaType string, input io.Reader, cookie *http.Cookie, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		request := httptest.NewRequest(method, path, input)
+		request.Header.Set("Content-Type", mediaType)
+		if cookie != nil {
+			request.AddCookie(cookie)
+		}
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		if response.Code != status {
+			t.Fatalf("%s %s: got status %d, want %d: %s", method, path, response.Code, status, response.Body)
+		}
+		return response
+	}
+
+	send("GET", "/", "", nil, nil, 200)
+	send("GET", "/api/products", "", nil, nil, 401)
+	send("GET", "/api/exchange-rates", "", nil, nil, 401)
+	send("PUT", "/api/exchange-rates/USD", "application/json", strings.NewReader(`{"manualRate":7}`), nil, 401)
+	send("POST", "/api/exchange-rates/sync", "", nil, nil, 401)
+	session := send("POST", "/api/session", "application/json", strings.NewReader(`{"code":"test-code"}`), nil, 204)
+	cookie := session.Result().Cookies()[0]
+	if !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode {
+		t.Fatalf("unexpected cookie flags: %+v", cookie)
+	}
+
+	save := func(method, path string, item product, status int, imageFields ...string) *httptest.ResponseRecorder {
+		t.Helper()
+		var buffer bytes.Buffer
+		form := multipart.NewWriter(&buffer)
+		payload, err := json.Marshal(item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := form.WriteField("product", string(payload)); err != nil {
+			t.Fatal(err)
+		}
+		for _, field := range imageFields {
+			picture, err := form.CreateFormFile(field, "picture.png")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := png.Encode(picture, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := form.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return send(method, path, form.FormDataContentType(), &buffer, cookie, status)
+	}
+
+	item := product{
+		Name: "收纳盒",
+		Logistics: logistics{
+			Weight: 0.2, Package: dimensions{15, 10, 5}, Carton: dimensions{60, 40, 50}, UnitsPerCarton: 20,
+		},
+		SKUs: []sku{
+			{Code: "BOX+1", Name: "白色", Cost: 25, Notes: "样品已确认"},
+			{Code: "BOX-2", Name: "蓝色", Cost: 25, Overrides: logisticsOverrides{Carton: &dimensions{120, 40, 50}}},
+		},
+	}
+	save("POST", "/api/products", item, 400, "images", "images")
+	saved := save("POST", "/api/products", item, 201, "images", "sku-image-0")
+	if err := json.Unmarshal(saved.Body.Bytes(), &item); err != nil {
+		t.Fatal(err)
+	}
+	productPath := "/api/products/" + strconv.FormatInt(item.ID, 10)
+	if len(item.Images) != 1 || item.SKUs[0].ImageID == 0 || item.Images[0] == item.SKUs[0].ImageID {
+		t.Fatalf("unexpected cover and SKU image: %v, %d", item.Images, item.SKUs[0].ImageID)
+	}
+	imagePath := "/api/images/" + strconv.FormatInt(item.Images[0], 10)
+	originalSKUImagePath := "/api/images/" + strconv.FormatInt(item.SKUs[0].ImageID, 10)
+	send("GET", imagePath, "", nil, nil, 401)
+	picture := send("GET", imagePath, "", nil, cookie, 200)
+	if picture.Header().Get("Content-Type") != "image/png" {
+		t.Fatalf("unexpected media type: %s", picture.Header().Get("Content-Type"))
+	}
+
+	item.Name = "收纳盒（更新）"
+	save("PUT", productPath, item, 200)
+	send("GET", originalSKUImagePath, "", nil, cookie, 200)
+	save("PUT", productPath, item, 400, "images")
+	send("GET", imagePath, "", nil, cookie, 200)
+	invalid := item
+	invalid.Name, invalid.Images = "不应保存", []int64{9999}
+	save("PUT", productPath, invalid, 400)
+	invalid = item
+	invalid.SKUs = append([]sku(nil), item.SKUs...)
+	invalid.SKUs[0].Overrides.Carton = &dimensions{Length: 30}
+	save("PUT", productPath, invalid, 400)
+	send("POST", "/api/markets", "application/json", strings.NewReader(
+		`{"name":"美国","platform":"商店","currency":"USD","feePercent":15,"fixedFee":1.5,"margin":20,"decimals":2}`,
+	), cookie, 400)
+	createMarket := `{"name":"美国","platform":"商店","currency":"USD","freightRate":500,"feePercent":15,"fixedFee":1.5,"margin":20,"decimals":2}`
+	send("POST", "/api/markets", "application/json", strings.NewReader(createMarket), cookie, 400)
+	send("PUT", "/api/exchange-rates/USD", "application/json", strings.NewReader(`{"autoSync":false}`), cookie, 400)
+	send("PUT", "/api/exchange-rates/CNY", "application/json", strings.NewReader(`{"manualRate":2}`), cookie, 400)
+	send("PUT", "/api/exchange-rates/usd", "application/json", strings.NewReader(`{"manualRate":7}`), cookie, 200)
+	send("POST", "/api/markets", "application/json", strings.NewReader(
+		createMarket,
+	), cookie, 201)
+	second := send("POST", "/api/markets", "application/json", strings.NewReader(
+		`{"name":"美国","platform":"平台","currency":"USD","freightRate":1000,"feePercent":15,"fixedFee":1.5,"margin":20,"decimals":2}`,
+	), cookie, 201)
+	var profile market
+	if err := json.Unmarshal(second.Body.Bytes(), &profile); err != nil {
+		t.Fatal(err)
+	}
+	prices := send("GET", productPath+"/quotes?sku=BOX%2B1", "", nil, cookie, 200)
+	if !strings.Contains(prices.Body.String(), `"price":8.47`) || !strings.Contains(prices.Body.String(), `"price":9.13`) {
+		t.Fatalf("unexpected prices: %s", prices.Body)
+	}
+	overridden := send("GET", productPath+"/quotes?sku=BOX-2", "", nil, cookie, 200)
+	if !strings.Contains(overridden.Body.String(), `"cartonCbm":0.24`) ||
+		!strings.Contains(overridden.Body.String(), `"unitsPerCarton":20`) ||
+		!strings.Contains(overridden.Body.String(), `"freightCny":6`) {
+		t.Fatalf("expected a carton override and inherited carton count: %s", overridden.Body)
+	}
+	send("PUT", "/api/markets/"+strconv.FormatInt(profile.ID, 10), "application/json", strings.NewReader(
+		`{"name":"美国","platform":"平台","currency":"USD","freightRate":0,"feePercent":15,"fixedFee":1.5,"margin":20,"decimals":2}`,
+	), cookie, 200)
+	prices = send("GET", productPath+"/quotes?sku=BOX%2B1", "", nil, cookie, 200)
+	if !strings.Contains(prices.Body.String(), `"price":8.47`) || !strings.Contains(prices.Body.String(), `"price":7.81`) {
+		t.Fatalf("unexpected prices after updating one market: %s", prices.Body)
+	}
+	if providerCalls != 0 {
+		t.Fatal("manual market prices must not call the public endpoint")
+	}
+
+	send("PUT", "/api/exchange-rates/C", "application/json", strings.NewReader(`{"autoSync":true}`), cookie, 400)
+	cny := send("GET", "/api/exchange-rates", "", nil, cookie, 200)
+	if !strings.Contains(cny.Body.String(), `"currency":"CNY","manualRate":1,"autoSync":false`) || providerCalls != 0 {
+		t.Fatalf("unexpected rate for CNY: %s", cny.Body)
+	}
+	send("PUT", "/api/exchange-rates/USD", "application/json", strings.NewReader(`{"manualRate":7,"autoSync":true}`), cookie, 200)
+	send("PUT", "/api/exchange-rates/JPY", "application/json", strings.NewReader(`{"autoSync":true}`), cookie, 200)
+	send("PUT", "/api/exchange-rates/AAA", "application/json", strings.NewReader(`{"manualRate":3,"autoSync":true}`), cookie, 200)
+	before := send("GET", "/api/markets", "", nil, cookie, 200)
+	if strings.Count(before.Body.String(), `"exchangeRate":7`) != 2 || providerCalls != 0 {
+		t.Fatalf("expected both markets to use the manual fallback before the first sync: %s", before.Body)
+	}
+	synced := send("POST", "/api/exchange-rates/sync", "", nil, cookie, 200)
+	var configured []exchangeRate
+	if err := json.Unmarshal(synced.Body.Bytes(), &configured); err != nil {
+		t.Fatal(err)
+	}
+	if len(configured) != 4 ||
+		configured[0].Currency != "AAA" || configured[0].SyncedRate != nil || configured[0].AttemptedAt == 0 ||
+		configured[2].Currency != "JPY" || configured[2].SyncedRate == nil || *configured[2].SyncedRate != 0.05 ||
+		configured[3].Currency != "USD" || configured[3].SyncedRate == nil || *configured[3].SyncedRate != 8 || configured[3].SyncedAt == 0 {
+		t.Fatalf("unexpected sync result: %s", synced.Body)
+	}
+	prices = send("GET", productPath+"/quotes?sku=BOX%2B1", "", nil, cookie, 200)
+	if !strings.Contains(prices.Body.String(), `"price":7.12`) || !strings.Contains(prices.Body.String(), `"price":7.7`) || providerCalls != 1 {
+		t.Fatalf("expected both markets to use the shared public rate: %s", prices.Body)
+	}
+	providerStatus = http.StatusServiceUnavailable
+	send("POST", "/api/exchange-rates/sync", "", nil, cookie, 502)
+	prices = send("GET", productPath+"/quotes?sku=BOX%2B1", "", nil, cookie, 200)
+	if !strings.Contains(prices.Body.String(), `"price":7.12`) || providerCalls != 2 {
+		t.Fatalf("expected the previous public rate during the outage: %s", prices.Body)
+	}
+
+	item.SKUs[0].ImageID = 0
+	item.Images = nil
+	saved = save("PUT", productPath, item, 200, "images", "sku-image-1")
+	if err := json.Unmarshal(saved.Body.Bytes(), &item); err != nil {
+		t.Fatal(err)
+	}
+	if len(item.Images) != 1 {
+		t.Fatalf("expected one replacement cover: %v", item.Images)
+	}
+	replacementCoverPath := "/api/images/" + strconv.FormatInt(item.Images[0], 10)
+	secondSKUImagePath := "/api/images/" + strconv.FormatInt(item.SKUs[1].ImageID, 10)
+	send("GET", imagePath, "", nil, cookie, 404)
+	send("GET", replacementCoverPath, "", nil, cookie, 200)
+	send("GET", originalSKUImagePath, "", nil, cookie, 404)
+	send("GET", secondSKUImagePath, "", nil, cookie, 200)
+	if err := data.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, err = openStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router, err = newRouter(data, newAccess("", false), &exchangeRates{client: client, data: data})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prices = send("GET", productPath+"/quotes?sku=BOX%2B1", "", nil, nil, 200)
+	if !strings.Contains(prices.Body.String(), `"price":7.12`) || strings.Count(prices.Body.String(), `"exchangeRate":8`) != 2 || providerCalls != 2 {
+		t.Fatalf("expected the last successful rate to persist across restarts: %s", prices.Body)
+	}
+	send("PUT", "/api/exchange-rates/USD", "application/json", strings.NewReader(`{"manualRate":7,"autoSync":false}`), nil, 200)
+	prices = send("GET", productPath+"/quotes?sku=BOX%2B1", "", nil, nil, 200)
+	if strings.Count(prices.Body.String(), `"exchangeRate":7`) != 2 || providerCalls != 2 {
+		t.Fatalf("expected the manual rate after disabling sync: %s", prices.Body)
+	}
+	products := send("GET", "/api/products", "", nil, nil, 200)
+	var items []product
+	if err := json.Unmarshal(products.Body.Bytes(), &items); err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Name != item.Name || items[0].Logistics != item.Logistics ||
+		len(items[0].SKUs) != 2 || items[0].SKUs[0] != item.SKUs[0] ||
+		items[0].SKUs[1].ImageID != item.SKUs[1].ImageID ||
+		len(items[0].Images) != 1 || items[0].Images[0] != item.Images[0] {
+		t.Fatalf("expected the last successful update: %s", products.Body)
+	}
+	item.Images = nil
+	save("PUT", productPath, item, 200)
+	send("GET", replacementCoverPath, "", nil, nil, 404)
+	send("GET", secondSKUImagePath, "", nil, nil, 200)
+	send("DELETE", productPath, "", nil, nil, 204)
+	send("GET", secondSKUImagePath, "", nil, nil, 404)
+}
