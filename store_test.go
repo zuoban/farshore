@@ -152,7 +152,10 @@ func TestMigrateSKULogistics(t *testing.T) {
 			carton_length REAL NOT NULL, carton_width REAL NOT NULL, carton_height REAL NOT NULL,
 			units_per_carton INTEGER NOT NULL, PRIMARY KEY (product_id, position)
 		);
-		INSERT INTO products VALUES (1, '收纳盒', '', '', 1);
+		INSERT INTO products VALUES
+			(1, '收纳盒', '家居', '', 1),
+			(2, '置物架', ' 家居 ', '', 2),
+			(3, '样品', '', '', 3);
 		INSERT INTO skus VALUES
 			(1, 3, 'BOX-L', '', 35, 0.4, 25, 10, 5, 80, 40, 50, 10),
 			(1, 0, 'BOX-S', '小号', 25, 0.12345678901234567, 15, 10, 5, 60, 40, 50, 20),
@@ -171,6 +174,15 @@ func TestMigrateSKULogistics(t *testing.T) {
 	t.Cleanup(func() { data.db.Close() })
 	if err := initializeStore(data.db); err != nil {
 		t.Fatalf("migration must be safe to run again: %v", err)
+	}
+	categories, err := data.categories(t.Context())
+	if err != nil || len(categories) != 1 || categories[0].Name != "家居" {
+		t.Fatalf("expected one shared category after migration: %+v, %v", categories, err)
+	}
+	migrated, err := data.products(t.Context(), 0)
+	if err != nil || len(migrated) != 3 || migrated[0].CategoryID != 0 ||
+		migrated[1].CategoryID != categories[0].ID || migrated[2].CategoryID != categories[0].ID {
+		t.Fatalf("expected original category assignments after migration: %+v, %v", migrated, err)
 	}
 	items, err := data.products(t.Context(), 1)
 	if err != nil || len(items) != 1 {
@@ -200,7 +212,7 @@ func TestMigrateSingleCover(t *testing.T) {
 	}
 	t.Cleanup(func() { legacy.Close() })
 	if _, err := legacy.Exec(schema + `
-		INSERT INTO products(id, name, category, description, updated_at) VALUES (1, '收纳盒', '', '', 1);
+		INSERT INTO products(id, name, description, updated_at) VALUES (1, '收纳盒', '', 1);
 		INSERT INTO images VALUES
 			(1, 1, 1, 'image/png', x'01'),
 			(2, 1, 0, 'image/png', x'02'),

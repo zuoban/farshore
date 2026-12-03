@@ -225,10 +225,71 @@ input, textarea, select {
   font-size: 14px;
   font-weight: 400;
 }
-input:hover, textarea:hover, select:hover { border-color: var(--muted); }
+input:hover, textarea:hover, select:enabled:hover { border-color: var(--muted); }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 input[readonly] { background: var(--raised); }
 textarea { resize: vertical; }
+
+.select-control { display: block; position: relative; margin-block-start: 4px; }
+.select-control > select {
+  appearance: none;
+  margin: 0;
+  padding-inline-end: 40px;
+  text-overflow: ellipsis;
+}
+.select-control > .icon {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 12px;
+  margin-block: auto;
+  color: var(--muted);
+  pointer-events: none;
+}
+.select-control > select:enabled:hover { background-color: var(--rail); }
+.select-control > select:is(:focus-visible, :open) { border-color: var(--accent); }
+.select-control > select:is(:focus-visible, :open) + .icon { color: var(--accent); }
+.select-control > select:open + .icon { rotate: 180deg; }
+.select-control > select:required:invalid { color: var(--muted); }
+.select-control > select:disabled { background-color: var(--raised); color: var(--muted); cursor: default; }
+
+@supports (appearance: base-select) and selector(select::picker(select)) {
+  @media (hover: hover) and (pointer: fine) and (forced-colors: none) {
+    .select-control > select, .select-control > select::picker(select) { appearance: base-select; }
+    .select-control > select { display: flex; align-items: center; }
+    .select-control > select::picker-icon { display: none; }
+    .select-control > select::picker(select) {
+      inline-size: anchor-size(self-inline);
+      margin-block: 4px;
+      padding: 4px;
+      border: 1px solid var(--control-line);
+      border-radius: var(--radius);
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: 0 6px 20px rgb(26 29 24 / 10%);
+      overscroll-behavior: contain;
+    }
+    .select-control option {
+      min-block-size: 36px;
+      padding: 4px 8px;
+      border-radius: 4px;
+      overflow-wrap: anywhere;
+      cursor: pointer;
+    }
+    .select-control option:where(:enabled):hover { background-color: var(--raised); }
+    .select-control option:checked { background-color: var(--accent-soft); color: var(--accent); }
+    .select-control option:focus-visible { outline-offset: -2px; }
+    .select-control option::checkmark { order: 1; margin-inline-start: auto; }
+  }
+}
+
+@media (pointer: coarse) {
+  .select-control > select { min-height: 44px; }
+}
+
+@media (forced-colors: active) {
+  .select-control > select { appearance: auto; padding-inline-end: 12px; }
+  .select-control > .icon { display: none; }
+}
 
 .login-view { display: grid; place-items: center; min-height: 100dvh; padding: 24px; }
 .login-card { width: min(100%, 432px); padding: 32px; border: 1px solid var(--line); border-radius: var(--panel-radius); background: var(--surface); box-shadow: 0 8px 24px rgb(26 29 24 / 5%); }
@@ -346,7 +407,7 @@ fieldset legend { padding: 0; margin-bottom: 12px; font-size: 15px; font-weight:
   .sidebar { position: static; height: auto; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 12px 16px 8px; border: 0; border-bottom: 1px solid var(--line); }
   .sidebar .brand { margin: 0; }
   .sidebar .sidebar-action { margin-top: 0; }
-  .sidebar nav { grid-row: 2; grid-column: 1 / -1; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .sidebar nav { grid-row: 2; grid-column: 1 / -1; grid-template-columns: repeat(5, minmax(max-content, 1fr)); }
   .sidebar nav a { justify-content: center; gap: 4px; min-height: 44px; padding-inline: 4px; font-size: 13px; }
   .sidebar nav a[aria-current="page"]::before { inset: auto 16px 0; width: auto; height: 2px; }
   main { padding: 24px 16px 40px; }
@@ -376,6 +437,7 @@ fieldset legend { padding: 0; margin-bottom: 12px; font-size: 15px; font-weight:
 }
 
 @media (max-width: 480px) {
+  .sidebar nav a { padding-inline: 2px; font-size: 12px; }
   .sidebar nav .icon { display: none; }
   .page-header { align-items: flex-start; flex-direction: column; }
   .button { min-height: 44px; }

@@ -62,6 +62,8 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 
 	send("GET", "/", "", nil, nil, 200)
 	send("GET", "/api/products", "", nil, nil, 401)
+	send("GET", "/api/categories", "", nil, nil, 401)
+	send("POST", "/api/categories", "application/json", strings.NewReader(`{"name":"家居"}`), nil, 401)
 	send("GET", "/api/exchange-rates", "", nil, nil, 401)
 	send("PUT", "/api/exchange-rates/USD", "application/json", strings.NewReader(`{"manualRate":7}`), nil, 401)
 	send("POST", "/api/exchange-rates/sync", "", nil, nil, 401)
@@ -97,8 +99,18 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 		return send(method, path, form.FormDataContentType(), &buffer, cookie, status)
 	}
 
+	categoryResponse := send("POST", "/api/categories", "application/json", strings.NewReader(`{"name":" 家居 "}`), cookie, 201)
+	var group category
+	if err := json.Unmarshal(categoryResponse.Body.Bytes(), &group); err != nil || group.ID == 0 || group.Name != "家居" {
+		t.Fatalf("expected a unique, trimmed category: %s, %v", categoryResponse.Body, err)
+	}
+	categoryPath := "/api/categories/" + strconv.FormatInt(group.ID, 10)
+	send("POST", "/api/categories", "application/json", strings.NewReader(`{"name":"家居"}`), cookie, 409)
+	send("POST", "/api/categories", "application/json", strings.NewReader(`{"name":" "}`), cookie, 400)
+
 	item := product{
-		Name: "收纳盒",
+		Name:       "收纳盒",
+		CategoryID: group.ID,
 		Logistics: logistics{
 			Weight: 0.2, Package: dimensions{15, 10, 5}, Carton: dimensions{60, 40, 50}, UnitsPerCarton: 20,
 		},
@@ -107,12 +119,21 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 			{Code: "BOX-2", Name: "蓝色", Cost: 25, Overrides: logisticsOverrides{Carton: &dimensions{120, 40, 50}}},
 		},
 	}
+	unknownCategory := item
+	unknownCategory.CategoryID = group.ID + 1
+	save("POST", "/api/products", unknownCategory, 400)
 	save("POST", "/api/products", item, 400, "images", "images")
 	saved := save("POST", "/api/products", item, 201, "images", "sku-image-0")
 	if err := json.Unmarshal(saved.Body.Bytes(), &item); err != nil {
 		t.Fatal(err)
 	}
 	productPath := "/api/products/" + strconv.FormatInt(item.ID, 10)
+	if item.CategoryID != group.ID || item.Category != group.Name {
+		t.Fatalf("expected the selected category on the saved product: %s", saved.Body)
+	}
+	send("DELETE", categoryPath, "", nil, cookie, 409)
+	send("PUT", categoryPath, "application/json", strings.NewReader(`{"name":"居家用品"}`), cookie, 200)
+
 	if len(item.Images) != 1 || item.SKUs[0].ImageID == 0 || item.Images[0] == item.SKUs[0].ImageID {
 		t.Fatalf("unexpected cover and SKU image: %v, %d", item.Images, item.SKUs[0].ImageID)
 	}
@@ -250,13 +271,23 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(items) != 1 || items[0].Name != item.Name || items[0].Logistics != item.Logistics ||
+		items[0].CategoryID != group.ID || items[0].Category != "居家用品" ||
 		len(items[0].SKUs) != 2 || items[0].SKUs[0] != item.SKUs[0] ||
 		items[0].SKUs[1].ImageID != item.SKUs[1].ImageID ||
 		len(items[0].Images) != 1 || items[0].Images[0] != item.Images[0] {
 		t.Fatalf("expected the last successful update: %s", products.Body)
 	}
 	item.Images = nil
-	save("PUT", productPath, item, 200)
+	item.CategoryID = 0
+	cleared := save("PUT", productPath, item, 200)
+	if err := json.Unmarshal(cleared.Body.Bytes(), &item); err != nil || item.Category != "" || item.CategoryID != 0 {
+		t.Fatalf("expected the explicit category selection to clear the association: %s, %v", cleared.Body, err)
+	}
+	send("DELETE", categoryPath, "", nil, nil, 204)
+	remainingCategories := send("GET", "/api/categories", "", nil, nil, 200)
+	if remainingCategories.Body.String() != "[]" {
+		t.Fatalf("expected the independent category to be deleted: %s", remainingCategories.Body)
+	}
 	send("GET", replacementCoverPath, "", nil, nil, 404)
 	send("GET", secondSKUImagePath, "", nil, nil, 200)
 	send("DELETE", productPath, "", nil, nil, 204)

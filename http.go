@@ -58,6 +58,10 @@ func newRouter(data *store, gate *access, rates *exchangeRates) (*gin.Engine, er
 	private.PUT("/products/:id", data.writeProduct)
 	private.DELETE("/products/:id", data.deleteProduct)
 	private.GET("/products/:id/quotes", data.productQuotes)
+	private.GET("/categories", data.listCategories)
+	private.POST("/categories", data.writeCategory)
+	private.PUT("/categories/:id", data.writeCategory)
+	private.DELETE("/categories/:id", data.deleteCategory)
 	private.GET("/images/:id", data.getImage)
 	private.GET("/markets", data.listMarkets)
 	private.POST("/markets", data.writeMarket)
@@ -109,10 +113,18 @@ func (data *store) writeProduct(ctx *gin.Context) {
 	form := ctx.Request.MultipartForm
 	defer form.RemoveAll()
 	payload := ctx.Request.FormValue("product")
-	item := product{Images: []int64{}}
-	if len(payload) > maxProductJSONSize || decodeJSON(strings.NewReader(payload), &item) != nil {
+	var input struct {
+		product
+		CategoryID *int64 `json:"categoryId"`
+	}
+	if len(payload) > maxProductJSONSize || decodeJSON(strings.NewReader(payload), &input) != nil {
 		badRequest(ctx, errors.New("无法读取商品信息"))
 		return
+	}
+	item := input.product
+	if input.CategoryID != nil {
+		item.CategoryID = *input.CategoryID
+		item.Category = ""
 	}
 	item.ID = id
 	if item.Images == nil {
@@ -155,7 +167,7 @@ func (data *store) writeProduct(ctx *gin.Context) {
 		skuUploads[index] = uploaded
 	}
 	if err := data.saveProduct(ctx.Request.Context(), &item, cover, skuUploads); err != nil {
-		if errors.Is(err, errInvalidImages) {
+		if errors.Is(err, errInvalidImages) || errors.Is(err, errMissingCategory) {
 			badRequest(ctx, err)
 			return
 		}
@@ -211,6 +223,57 @@ func (data *store) getImage(ctx *gin.Context) {
 		return
 	}
 	ctx.Data(http.StatusOK, file.mediaType, file.content)
+}
+
+func (data *store) listCategories(ctx *gin.Context) {
+	items, err := data.categories(ctx.Request.Context())
+	if err != nil {
+		storageError(ctx, err)
+		return
+	}
+	ctx.JSON(http.StatusOK, items)
+}
+
+func (data *store) writeCategory(ctx *gin.Context) {
+	id, ok := writeID(ctx)
+	if !ok {
+		return
+	}
+	var item category
+	if err := readJSON(ctx, &item); err != nil {
+		badRequest(ctx, err)
+		return
+	}
+	item.ID = id
+	if err := item.validate(); err != nil {
+		badRequest(ctx, err)
+		return
+	}
+	if err := data.saveCategory(ctx.Request.Context(), &item); err != nil {
+		if errors.Is(err, errDuplicateCategory) {
+			ctx.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		} else {
+			storageError(ctx, err)
+		}
+		return
+	}
+	ctx.JSON(writeStatus(id), item)
+}
+
+func (data *store) deleteCategory(ctx *gin.Context) {
+	id, ok := writeID(ctx)
+	if !ok {
+		return
+	}
+	if err := data.removeCategory(ctx.Request.Context(), id); err != nil {
+		if errors.Is(err, errCategoryInUse) {
+			ctx.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		} else {
+			storageError(ctx, err)
+		}
+		return
+	}
+	ctx.Status(http.StatusNoContent)
 }
 
 func (data *store) listMarkets(ctx *gin.Context) {

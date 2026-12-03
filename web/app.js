@@ -4,9 +4,11 @@ const byId = (id) => document.getElementById(id);
 const workspace = byId("workspace");
 const loginView = byId("login-view");
 const productDialog = byId("product-dialog");
+const categoryDialog = byId("category-dialog");
 const marketDialog = byId("market-dialog");
 const rateDialog = byId("rate-dialog");
 const productForm = byId("product-form");
+const categoryForm = byId("category-form");
 const marketForm = byId("market-form");
 const rateForm = byId("rate-form");
 const syncRates = byId("sync-rates");
@@ -14,9 +16,10 @@ const skuList = byId("sku-list");
 const coverUpload = byId("cover-upload");
 const quoteProduct = byId("quote-product");
 const quoteSKU = byId("quote-sku");
-const views = new Set(["products", "pricing", "markets", "rates"]);
+const views = new Set(["products", "categories", "pricing", "markets", "rates"]);
 const state = {
-  products: [], markets: [], rates: [], view: "products", productId: 0, marketId: 0, rateRequest: 0, syncingRates: false,
+  products: [], categories: [], markets: [], rates: [], view: "products",
+  productId: 0, categoryId: 0, marketId: 0, rateRequest: 0, syncingRates: false,
   productImages: new Map(), selectedProduct: 0, selectedSKU: "", quoteRequest: 0,
 };
 const numbers = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 8 });
@@ -117,20 +120,25 @@ function showLogin() {
   state.quoteRequest++;
   state.rateRequest++;
   state.products = [];
+  state.categories = [];
   state.markets = [];
   state.rates = [];
   state.selectedProduct = 0;
   state.selectedSKU = "";
   byId("product-rows").replaceChildren();
+  byId("category-rows").replaceChildren();
   byId("market-rows").replaceChildren();
   byId("rate-rows").replaceChildren();
   byId("quote-rows").replaceChildren();
   quoteProduct.replaceChildren();
   quoteSKU.replaceChildren();
   productForm.reset();
+  productForm.elements.categoryId.replaceChildren(new Option("未分类", 0));
+  categoryForm.reset();
   marketForm.reset();
   rateForm.reset();
   closeDialog(productDialog);
+  closeDialog(categoryDialog);
   skuList.replaceChildren();
   closeDialog(marketDialog);
   closeDialog(rateDialog);
@@ -147,8 +155,11 @@ async function start() {
     showLogin();
     return;
   }
-  const [products, markets, rates] = await Promise.all([request("/products"), request("/markets"), request("/exchange-rates")]);
+  const [products, categories, markets, rates] = await Promise.all([
+    request("/products"), request("/categories"), request("/markets"), request("/exchange-rates"),
+  ]);
   state.products = products;
+  state.categories = categories.sort(categorySort);
   state.markets = markets;
   state.rates = rates;
   byId("startup").hidden = true;
@@ -178,6 +189,7 @@ function navigate(focusHeading = false) {
 
 function render() {
   if (state.view === "products") renderProducts();
+  if (state.view === "categories") renderCategories();
   if (state.view === "markets") renderMarkets();
   if (state.view === "pricing") renderPricing();
   if (state.view === "rates") renderRates();
@@ -185,7 +197,9 @@ function render() {
 
 function renderProducts() {
   const search = byId("product-search").value.trim().toLocaleLowerCase();
-  const items = state.products.filter((item) => [item.name, item.category, ...item.skus.flatMap((entry) => [entry.code, entry.name])]
+  const categoryNames = new Map(state.categories.map((item) => [item.id, item.name]));
+  const categoryName = (item) => categoryNames.get(item.categoryId) ?? item.category;
+  const items = state.products.filter((item) => [item.name, categoryName(item), ...item.skus.flatMap((entry) => [entry.code, entry.name])]
     .some((value) => value.toLocaleLowerCase().includes(search)));
   byId("metric-products").textContent = numbers.format(state.products.length);
   byId("metric-skus").textContent = numbers.format(state.products.reduce((count, item) => count + item.skus.length, 0));
@@ -208,7 +222,7 @@ function renderProducts() {
     }
     name.append(node("strong", item.name));
     rowHeading(row, name);
-    cell(row, item.category || "—");
+    cell(row, categoryName(item) || "—");
     cell(row, numbers.format(item.skus.length));
     const updated = node("time", dates.format(item.updatedAt));
     updated.dateTime = new Date(item.updatedAt).toISOString();
@@ -230,6 +244,27 @@ function renderProducts() {
   byId("products-empty-text").textContent = search ? "试试其他名称、分类或 SKU" : "先填写商品资料和箱规，再为每个 SKU 录入采购成本";
   byId("empty-new-product").hidden = Boolean(search);
   byId("clear-product-search").hidden = !search;
+}
+
+function renderCategories() {
+  const counts = new Map();
+  for (const item of state.products) {
+    counts.set(item.categoryId, (counts.get(item.categoryId) ?? 0) + 1);
+  }
+  const rows = document.createDocumentFragment();
+  for (const item of state.categories) {
+    const row = node("tr");
+    rowHeading(row, node("strong", item.name));
+    cell(row, numbers.format(counts.get(item.id) ?? 0));
+    const edit = button("编辑", "edit-category", item.id);
+    edit.setAttribute("aria-label", `编辑分类 ${item.name}`);
+    cell(row, edit);
+    rows.append(row);
+  }
+  byId("category-count").textContent = `${numbers.format(state.categories.length)} 项`;
+  renderRows("category-rows", rows);
+  byId("category-table").hidden = !state.categories.length;
+  byId("categories-empty").hidden = Boolean(state.categories.length);
 }
 
 function renderMarkets() {
@@ -394,13 +429,30 @@ function openProduct(item) {
   message(byId("product-error"));
   byId("product-dialog-title").textContent = item ? "编辑商品" : "新建商品";
   byId("delete-product").hidden = !item;
-  fillForm(productForm, item || {}, ["name", "category", "description"]);
+  const categories = productForm.elements.categoryId;
+  categories.replaceChildren(new Option("未分类", 0), ...state.categories.map((entry) => new Option(entry.name, entry.id)));
+  categories.value = item?.categoryId || 0;
+  fillForm(productForm, item || {}, ["name", "description"]);
   mountLogistics(byId("spu-logistics"), item?.logistics, true);
   const coverId = item?.images[0];
   if (coverId) setProductImage(coverUpload, { id: coverId, url: `/api/images/${coverId}` });
   for (const entry of item?.skus || [{}]) addSKU(entry);
   productDialog.showModal();
   productDialog.querySelector(".dialog-body").scrollTop = 0;
+}
+
+function openCategory(item) {
+  state.categoryId = item?.id || 0;
+  categoryForm.reset();
+  message(byId("category-error"));
+  byId("category-dialog-title").textContent = item ? "编辑分类" : "添加分类";
+  fillForm(categoryForm, item || {}, ["name"]);
+  const inUse = Boolean(item && state.products.some((product) => product.categoryId === item.id));
+  const remove = byId("delete-category");
+  remove.hidden = !item;
+  remove.disabled = inUse;
+  byId("category-in-use").hidden = !inUse;
+  categoryDialog.showModal();
 }
 
 function addSKU(entry = {}) {
@@ -595,7 +647,7 @@ function productPayload() {
     return entry;
   });
   payload.append("product", JSON.stringify({
-    name: fields.name.value, category: fields.category.value, description: fields.description.value,
+    name: fields.name.value, categoryId: Number(fields.categoryId.value), description: fields.description.value,
     logistics: readLogistics(byId("spu-logistics")), skus,
     images: cover?.id ? [cover.id] : [],
   }));
@@ -642,6 +694,10 @@ function productSort(left, right) {
   return right.updatedAt - left.updatedAt || right.id - left.id;
 }
 
+function categorySort(left, right) {
+  return left.name.localeCompare(right.name, "zh-CN") || left.id - right.id;
+}
+
 function marketSort(left, right) {
   return left.name.localeCompare(right.name) || left.platform.localeCompare(right.platform) || left.id - right.id;
 }
@@ -659,6 +715,8 @@ document.addEventListener("click", (event) => {
   switch (target.dataset.action) {
     case "new-product": openProduct(); break;
     case "edit-product": openProduct(state.products.find((item) => item.id === id)); break;
+    case "new-category": openCategory(); break;
+    case "edit-category": openCategory(state.categories.find((item) => item.id === id)); break;
     case "new-market": openMarket(); break;
     case "edit-market": openMarket(state.markets.find((item) => item.id === id)); break;
     case "new-rate": openRate(); break;
@@ -671,7 +729,7 @@ document.addEventListener("click", (event) => {
   }
 });
 
-for (const dialog of [productDialog, marketDialog, rateDialog]) {
+for (const dialog of [productDialog, categoryDialog, marketDialog, rateDialog]) {
   dialog.addEventListener("cancel", (event) => {
     event.preventDefault();
     if (!dialog.querySelector("form").dataset.busy) closeDialog(dialog);
@@ -720,6 +778,20 @@ productForm.addEventListener("submit", (event) => {
     closeDialog(productDialog);
     render();
     notice("商品已保存");
+  });
+});
+
+categoryForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  submitDialog(categoryForm, byId("category-error"), async () => {
+    const id = state.categoryId;
+    const item = await request(id ? `/categories/${id}` : "/categories", {
+      method: id ? "PUT" : "POST", body: { name: categoryForm.elements.name.value },
+    });
+    state.categories = upsert(state.categories, item, categorySort);
+    closeDialog(categoryDialog);
+    render();
+    notice("分类已保存");
   });
 });
 
@@ -795,6 +867,18 @@ byId("delete-product").addEventListener("click", () => {
     closeDialog(productDialog);
     render();
     notice("商品已删除");
+  });
+});
+
+byId("delete-category").addEventListener("click", () => {
+  const item = state.categories.find((entry) => entry.id === state.categoryId);
+  if (!item || !window.confirm(`删除分类「${item.name}」？`)) return;
+  submitDialog(categoryForm, byId("category-error"), async () => {
+    await request(`/categories/${item.id}`, { method: "DELETE" });
+    state.categories = state.categories.filter((entry) => entry.id !== item.id);
+    closeDialog(categoryDialog);
+    render();
+    notice("分类已删除");
   });
 });
 

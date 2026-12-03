@@ -75,9 +75,23 @@ type sku struct {
 	Overrides logisticsOverrides `json:"overrides"`
 }
 
+type category struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+func (item *category) validate() error {
+	item.Name = strings.TrimSpace(item.Name)
+	if item.Name == "" || !fits(item.Name, 80) {
+		return errors.New("请输入有效的分类名称（最多 80 字）")
+	}
+	return nil
+}
+
 type product struct {
 	ID          int64     `json:"id"`
 	Name        string    `json:"name"`
+	CategoryID  int64     `json:"categoryId"`
 	Category    string    `json:"category"`
 	Description string    `json:"description"`
 	Logistics   logistics `json:"logistics"`
@@ -90,8 +104,11 @@ func (item *product) validate() error {
 	item.Name = strings.TrimSpace(item.Name)
 	item.Category = strings.TrimSpace(item.Category)
 	item.Description = strings.TrimSpace(item.Description)
-	if item.Name == "" || !fits(item.Name, 120) || !fits(item.Category, 80) || !fits(item.Description, 5000) {
-		return errors.New("请输入有效的商品名称（最多 120 字），并检查分类和描述长度")
+	if item.Name == "" || !fits(item.Name, 120) || !fits(item.Description, 5000) {
+		return errors.New("请输入有效的商品名称（最多 120 字），并检查描述长度")
+	}
+	if item.CategoryID < 0 || (item.CategoryID == 0 && !fits(item.Category, 80)) {
+		return errors.New("商品分类无效")
 	}
 	if !item.Logistics.valid() {
 		return errors.New("请检查 SPU 的默认重量、尺寸和装箱数")

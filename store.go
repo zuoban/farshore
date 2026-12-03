@@ -10,7 +10,8 @@ import (
 	"path/filepath"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 const skuSchema = `
@@ -40,10 +41,14 @@ CREATE TABLE IF NOT EXISTS markets (
 );`
 
 const schema = `
+CREATE TABLE IF NOT EXISTS categories (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	name TEXT NOT NULL UNIQUE
+);
 CREATE TABLE IF NOT EXISTS products (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	name TEXT NOT NULL,
-	category TEXT NOT NULL,
+	category_id INTEGER REFERENCES categories(id),
 	description TEXT NOT NULL,
 	logistics TEXT NOT NULL DEFAULT '{}',
 	updated_at INTEGER NOT NULL
@@ -71,6 +76,9 @@ const skuImagePosition = -2
 
 var errInvalidImages = errors.New("图片不属于当前商品或已被移除，请刷新商品后重试")
 var errMissingExchangeRate = errors.New("请先在「汇率」页面添加该币种")
+var errMissingCategory = errors.New("分类不存在，请在「商品分类」中确认后重试")
+var errDuplicateCategory = errors.New("该分类名称已存在")
+var errCategoryInUse = errors.New("请先为关联商品更换或清除分类，再删除此分类")
 
 type upload struct {
 	mediaType string
@@ -116,15 +124,16 @@ func initializeStore(db *sql.DB) error {
 	if _, err := tx.Exec(schema); err != nil {
 		return err
 	}
-	var marketFreight, legacyMarketRate, legacyAutoRate, legacyProductFreight, productLogistics, legacySKUs bool
+	var marketFreight, legacyMarketRate, legacyAutoRate, legacyProductFreight, productLogistics, legacySKUs, legacyCategory bool
 	if err := tx.QueryRow(`SELECT
 		EXISTS(SELECT 1 FROM pragma_table_info('markets') WHERE name = 'freight_rate'),
 		EXISTS(SELECT 1 FROM pragma_table_info('markets') WHERE name = 'exchange_rate'),
 		EXISTS(SELECT 1 FROM pragma_table_info('markets') WHERE name = 'auto_exchange_rate'),
 		EXISTS(SELECT 1 FROM pragma_table_info('products') WHERE name = 'freight_rate'),
 		EXISTS(SELECT 1 FROM pragma_table_info('products') WHERE name = 'logistics'),
-		EXISTS(SELECT 1 FROM pragma_table_info('skus') WHERE name = 'variant')`).
-		Scan(&marketFreight, &legacyMarketRate, &legacyAutoRate, &legacyProductFreight, &productLogistics, &legacySKUs); err != nil {
+		EXISTS(SELECT 1 FROM pragma_table_info('skus') WHERE name = 'variant'),
+		EXISTS(SELECT 1 FROM pragma_table_info('products') WHERE name = 'category')`).
+		Scan(&marketFreight, &legacyMarketRate, &legacyAutoRate, &legacyProductFreight, &productLogistics, &legacySKUs, &legacyCategory); err != nil {
 		return err
 	}
 	if !marketFreight {
@@ -162,7 +171,20 @@ func initializeStore(db *sql.DB) error {
 			return err
 		}
 	}
+	if legacyCategory {
+		if _, err := tx.Exec(`
+			ALTER TABLE products ADD COLUMN category_id INTEGER REFERENCES categories(id);
+			INSERT INTO categories(name)
+				SELECT DISTINCT trim(category) FROM products WHERE trim(category) <> '' ORDER BY 1;
+			UPDATE products SET category_id = (SELECT id FROM categories WHERE name = trim(products.category))
+				WHERE trim(category) <> '';
+			ALTER TABLE products DROP COLUMN category;
+		`); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.Exec(`
+		CREATE INDEX IF NOT EXISTS products_by_category ON products(category_id);
 		WITH ranked_gallery AS (
 			SELECT id, ROW_NUMBER() OVER (PARTITION BY product_id ORDER BY position, id) AS image_rank
 			FROM images WHERE position >= 0
@@ -277,11 +299,12 @@ func (data *store) products(ctx context.Context, id int64) ([]product, error) {
 
 	items := make([]product, 0)
 	positions := make(map[int64]int)
-	if err := eachRow(ctx, tx, `SELECT id, name, category, description, logistics, updated_at
-		FROM products WHERE (? = 0 OR id = ?) ORDER BY updated_at DESC, id DESC`, id, func(rows *sql.Rows) error {
+	if err := eachRow(ctx, tx, `SELECT products.id, products.name, COALESCE(category_id, 0), COALESCE(categories.name, ''),
+		description, logistics, updated_at FROM products LEFT JOIN categories ON categories.id=category_id
+		WHERE (? = 0 OR products.id = ?) ORDER BY updated_at DESC, products.id DESC`, id, func(rows *sql.Rows) error {
 		item := product{SKUs: []sku{}, Images: []int64{}}
 		var encoded string
-		if err := rows.Scan(&item.ID, &item.Name, &item.Category, &item.Description, &encoded, &item.UpdatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.Name, &item.CategoryID, &item.Category, &item.Description, &encoded, &item.UpdatedAt); err != nil {
 			return err
 		}
 		if err := json.Unmarshal([]byte(encoded), &item.Logistics); err != nil {
@@ -346,14 +369,26 @@ func (data *store) saveProduct(ctx context.Context, item *product, cover *upload
 	}
 	defer tx.Rollback()
 
+	switch {
+	case item.CategoryID != 0:
+		err = tx.QueryRowContext(ctx, `SELECT name FROM categories WHERE id=?`, item.CategoryID).Scan(&item.Category)
+	case item.Category != "":
+		err = tx.QueryRowContext(ctx, `SELECT id FROM categories WHERE name=?`, item.Category).Scan(&item.CategoryID)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return errMissingCategory
+	}
+	if err != nil {
+		return err
+	}
 	defaults, err := json.Marshal(item.Logistics)
 	if err != nil {
 		return err
 	}
 	item.UpdatedAt = time.Now().UnixMilli()
 	if item.ID == 0 {
-		result, err := tx.ExecContext(ctx, `INSERT INTO products(name, category, description, logistics, updated_at)
-			VALUES (?, ?, ?, ?, ?)`, item.Name, item.Category, item.Description, string(defaults), item.UpdatedAt)
+		result, err := tx.ExecContext(ctx, `INSERT INTO products(name, category_id, description, logistics, updated_at)
+			VALUES (?, NULLIF(?, 0), ?, ?, ?)`, item.Name, item.CategoryID, item.Description, string(defaults), item.UpdatedAt)
 		if err != nil {
 			return err
 		}
@@ -362,8 +397,8 @@ func (data *store) saveProduct(ctx context.Context, item *product, cover *upload
 			return err
 		}
 	} else {
-		if err := changed(tx.ExecContext(ctx, `UPDATE products SET name=?, category=?, description=?, logistics=?, updated_at=? WHERE id=?`,
-			item.Name, item.Category, item.Description, string(defaults), item.UpdatedAt, item.ID)); err != nil {
+		if err := changed(tx.ExecContext(ctx, `UPDATE products SET name=?, category_id=NULLIF(?, 0), description=?, logistics=?, updated_at=? WHERE id=?`,
+			item.Name, item.CategoryID, item.Description, string(defaults), item.UpdatedAt, item.ID)); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM skus WHERE product_id=?`, item.ID); err != nil {
@@ -428,6 +463,46 @@ func saveImage(ctx context.Context, tx *sql.Tx, productID int64, position int, f
 		return 0, err
 	}
 	return result.LastInsertId()
+}
+
+func (data *store) categories(ctx context.Context) ([]category, error) {
+	rows, err := data.db.QueryContext(ctx, `SELECT id, name FROM categories ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]category, 0)
+	for rows.Next() {
+		var item category
+		if err := rows.Scan(&item.ID, &item.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (data *store) saveCategory(ctx context.Context, item *category) error {
+	var err error
+	if item.ID == 0 {
+		err = data.db.QueryRowContext(ctx, `INSERT INTO categories(name) VALUES (?) RETURNING id`, item.Name).Scan(&item.ID)
+	} else {
+		err = changed(data.db.ExecContext(ctx, `UPDATE categories SET name=? WHERE id=?`, item.Name, item.ID))
+	}
+	var constraint *sqlite.Error
+	if errors.As(err, &constraint) && constraint.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE {
+		return errDuplicateCategory
+	}
+	return err
+}
+
+func (data *store) removeCategory(ctx context.Context, id int64) error {
+	err := changed(data.db.ExecContext(ctx, `DELETE FROM categories WHERE id=?`, id))
+	var constraint *sqlite.Error
+	if errors.As(err, &constraint) && constraint.Code() == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY {
+		return errCategoryInUse
+	}
+	return err
 }
 
 func (data *store) markets(ctx context.Context) ([]market, error) {

@@ -11,10 +11,12 @@
 <body>
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <symbol id="icon-package" viewBox="0 0 24 24"><path d="m3 7 9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4m-9 4v10M7.5 5l9 4"/></symbol>
+    <symbol id="icon-category" viewBox="0 0 24 24"><path d="M3 6h2m4 0h12M3 12h2m4 0h12M3 18h2m4 0h12"/></symbol>
     <symbol id="icon-tag" viewBox="0 0 24 24"><path d="M20 3h-7L3 13a2 2 0 0 0 0 2.8l5.2 5.2a2 2 0 0 0 2.8 0L21 11V4a1 1 0 0 0-1-1z"/><circle cx="16.5" cy="7.5" r="1"/></symbol>
     <symbol id="icon-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
     <symbol id="icon-rates" viewBox="0 0 24 24"><path d="M4 8h16l-4-4M20 16H4l4 4"/></symbol>
     <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+    <symbol id="icon-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
     <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></symbol>
     <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
@@ -40,6 +42,7 @@
       <a href="#products" class="brand" aria-label="Farshore 远岸"><span class="brand-mark" aria-hidden="true"></span><span>Farshore <small>远岸</small></span></a>
       <nav aria-label="工作台">
         <a href="#products" data-view="products"><svg class="icon" aria-hidden="true"><use href="#icon-package"/></svg>商品档案</a>
+        <a href="#categories" data-view="categories"><svg class="icon" aria-hidden="true"><use href="#icon-category"/></svg>商品分类</a>
         <a href="#pricing" data-view="pricing"><svg class="icon" aria-hidden="true"><use href="#icon-tag"/></svg>商品定价</a>
         <a href="#markets" data-view="markets"><svg class="icon" aria-hidden="true"><use href="#icon-globe"/></svg>市场与平台</a>
         <a href="#rates" data-view="rates"><svg class="icon" aria-hidden="true"><use href="#icon-rates"/></svg>汇率</a>
@@ -82,6 +85,26 @@
         </div>
       </section>
 
+      <section id="categories" class="view" aria-labelledby="categories-title" hidden>
+        <header class="page-header">
+          <div><h1 id="categories-title" tabindex="-1">商品分类</h1></div>
+          <button class="button primary" type="button" data-action="new-category"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg>添加分类</button>
+        </header>
+        <div class="surface">
+          <div class="surface-bar"><h2 id="category-list-title">全部分类 <span id="category-count" class="count"></span></h2></div>
+          <div id="category-table" class="table-wrap" role="region" aria-labelledby="category-list-title" tabindex="0" hidden>
+            <table role="table">
+              <thead role="rowgroup"><tr role="row"><th scope="col">分类名称</th><th scope="col" class="numeric">关联商品</th><th scope="col" class="actions-heading">操作</th></tr></thead>
+              <tbody id="category-rows" role="rowgroup"></tbody>
+            </table>
+          </div>
+          <div id="categories-empty" class="empty" hidden>
+            <div class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#icon-category"/></svg></div>
+            <h3>还没有商品分类</h3><p>添加后即可在商品表单中选择</p>
+          </div>
+        </div>
+      </section>
+
       <section id="pricing" class="view" aria-labelledby="pricing-title" hidden>
         <header class="page-header"><div><h1 id="pricing-title" tabindex="-1">商品定价</h1><p>按 SKU 比较各平台的建议售价、成本和预计利润</p></div></header>
         <div id="pricing-empty" class="surface empty" hidden>
@@ -91,8 +114,14 @@
         </div>
         <div id="pricing-content" hidden>
           <div class="surface selectors">
-            <label>商品<select id="quote-product"></select></label>
-            <label>SKU<select id="quote-sku"></select></label>
+            <label>商品<span class="select-control">
+              <select id="quote-product"></select>
+              <svg class="icon" aria-hidden="true"><use href="#icon-chevron-down"/></svg>
+            </span></label>
+            <label>SKU<span class="select-control">
+              <select id="quote-sku"></select>
+              <svg class="icon" aria-hidden="true"><use href="#icon-chevron-down"/></svg>
+            </span></label>
           </div>
           <p id="quote-status" class="quote-status" role="status" hidden></p>
           <div id="quote-results" hidden>
@@ -173,7 +202,10 @@
           <legend>商品资料（SPU）</legend>
           <div class="fields">
             <label>商品名称<input name="name" maxlength="120" required autofocus></label>
-            <label>分类<input name="category" maxlength="80"></label>
+            <label>分类<span class="select-control">
+              <select name="categoryId"><option value="0">未分类</option></select>
+              <svg class="icon" aria-hidden="true"><use href="#icon-chevron-down"/></svg>
+            </span></label>
             <label class="span-all">商品描述<textarea name="description" rows="3" maxlength="5000"></textarea></label>
           </div>
         </fieldset>
@@ -254,6 +286,21 @@
       </div>
   </template>
 
+  <dialog id="category-dialog" class="market-dialog" aria-labelledby="category-dialog-title">
+    <form id="category-form" class="dialog-form">
+      <header class="dialog-header"><h2 id="category-dialog-title">添加分类</h2><button class="button close-button" type="button" data-close="category-dialog" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button></header>
+      <div class="dialog-body">
+        <label>分类名称<input name="name" maxlength="80" required autofocus></label>
+        <p id="category-in-use" class="field-help" hidden>请先为关联商品更换或清除分类，再删除此分类。</p>
+      </div>
+      <p class="form-error dialog-error" id="category-error" role="alert" hidden></p>
+      <footer class="dialog-footer">
+        <button id="delete-category" class="button danger" type="button" hidden>删除分类</button>
+        <div class="footer-actions"><button class="button secondary" type="button" data-close="category-dialog">取消</button><button class="button primary" type="submit">保存分类</button></div>
+      </footer>
+    </form>
+  </dialog>
+
   <dialog id="market-dialog" class="market-dialog" aria-labelledby="market-dialog-title">
     <form id="market-form" class="dialog-form">
       <header class="dialog-header"><h2 id="market-dialog-title">添加市场平台</h2><button class="button close-button" type="button" data-close="market-dialog" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button></header>
@@ -261,8 +308,14 @@
         <div class="fields">
           <label>市场名称<input name="name" maxlength="80" placeholder="如美国" required autofocus></label>
           <label>平台名称<input name="platform" maxlength="80" placeholder="如 Amazon" required></label>
-          <label>币种<select name="currency" required></select></label>
-          <label>金额小数位<select name="decimals"><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label>
+          <label>币种<span class="select-control">
+            <select name="currency" required></select>
+            <svg class="icon" aria-hidden="true"><use href="#icon-chevron-down"/></svg>
+          </span></label>
+          <label>金额小数位<span class="select-control">
+            <select name="decimals"><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select>
+            <svg class="icon" aria-hidden="true"><use href="#icon-chevron-down"/></svg>
+          </span></label>
           <label>海运费（CNY/m³）<input name="freightRate" type="number" inputmode="decimal" step="any" min="0" max="100000000" required></label>
           <label>平台费率（售价 %）<input name="feePercent" type="number" inputmode="decimal" min="0" max="99.99" step="any" required></label>
           <label>单件固定成本（市场币种）<input name="fixedFee" type="number" inputmode="decimal" min="0" max="100000000" step="any" required></label>
