@@ -274,8 +274,22 @@
           <div id="spu-logistics"></div>
         </fieldset>
         <fieldset id="product-skus" tabindex="-1">
-          <legend>SKU 信息</legend>
-          <div id="sku-list"></div>
+          <legend id="product-skus-title">SKU 信息</legend>
+          <p class="field-help sku-scroll-help">左右滑动查看完整表格</p>
+          <div class="sku-scroll" role="region" aria-labelledby="product-skus-title" tabindex="0">
+            <table id="sku-table" aria-labelledby="product-skus-title">
+              <thead>
+                <tr>
+                  <th scope="col">SKU 编码</th>
+                  <th scope="col">SKU 名称</th>
+                  <th scope="col">采购成本（CNY/件）</th>
+                  <th scope="col">备注</th>
+                  <th scope="col">图片</th>
+                  <th scope="col">操作</th>
+                </tr>
+              </thead>
+            </table>
+          </div>
           <button id="add-sku" class="button secondary" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg>添加 SKU</button>
         </fieldset>
       </div>
@@ -288,21 +302,27 @@
   </dialog>
 
   <template id="sku-template">
-    <div class="sku-block">
-      <div class="sku-header"><h3></h3><button class="button text-button" type="button" data-remove-sku>移除 SKU</button></div>
-      <div class="fields">
-        <label>SKU 编码<input data-sku="code" maxlength="80" required></label>
-        <label>SKU 名称<input data-sku="name" maxlength="120" required></label>
-        <label>单件采购成本（CNY）<input data-sku="cost" type="number" inputmode="decimal" step="any" min="0" max="100000000" required></label>
-        <label class="span-all">备注<textarea data-sku="notes" rows="2" maxlength="1000"></textarea></label>
-        <div class="span-all" data-image-upload="SKU 图片"></div>
-        <details class="span-all sku-overrides">
-          <summary>物流覆盖（可选）</summary>
+    <tbody class="sku-block">
+      <tr class="sku-entry">
+        <td><input data-sku="code" aria-label="SKU 编码" maxlength="80" required></td>
+        <td><input data-sku="name" aria-label="SKU 名称" maxlength="120" required></td>
+        <td><input data-sku="cost" aria-label="单件采购成本（CNY）" type="number" inputmode="decimal" step="any" min="0" max="100000000" required></td>
+        <td><input type="text" data-sku="notes" aria-label="备注" maxlength="1000"></td>
+        <td><div data-image-upload="SKU 图片"></div></td>
+        <td>
+          <div class="sku-actions">
+            <button class="button text-button" type="button" data-toggle-sku-overrides aria-expanded="false">物流覆盖</button>
+            <button class="button text-button" type="button" data-remove-sku>移除</button>
+          </div>
+        </td>
+      </tr>
+      <tr class="sku-overrides" hidden>
+        <td colspan="6">
           <p class="field-help">留空即使用 SPU 默认值。覆盖一组尺寸时，请填写该组的长、宽、高。</p>
           <div data-sku-logistics></div>
-        </details>
-      </div>
-    </div>
+        </td>
+      </tr>
+    </tbody>
   </template>
 
   <template id="image-upload-template">

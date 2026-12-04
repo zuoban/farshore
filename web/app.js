@@ -17,7 +17,7 @@ const unsavedDrafts = new Map();
 let draftDatabase;
 let dialogOpenRequest = 0;
 const syncRates = byId("sync-rates");
-const skuList = byId("sku-list");
+const skuTable = byId("sku-table");
 const coverUpload = byId("cover-upload");
 const quoteProduct = byId("quote-product");
 const quoteSKU = byId("quote-sku");
@@ -149,7 +149,7 @@ async function showLogin() {
   categoryForm.reset();
   marketForm.reset();
   rateForm.reset();
-  skuList.replaceChildren();
+  for (const block of [...skuTable.tBodies]) block.remove();
   byId("startup").hidden = true;
   loginView.hidden = false;
   byId("login-form").elements.code.focus();
@@ -530,7 +530,7 @@ function prepareProduct(item, draft) {
   state.productId = item?.id || 0;
   productForm.reset();
   clearImages();
-  skuList.replaceChildren();
+  for (const block of [...skuTable.tBodies]) block.remove();
   message(byId("product-error"));
   byId("product-dialog-title").textContent = item ? "编辑商品" : "新建商品";
   byId("delete-product").hidden = !item;
@@ -567,11 +567,30 @@ function prepareCategory(item) {
   byId("category-in-use").hidden = !inUse;
 }
 
+function singleLineNote(value) {
+  return value.replace(/\r\n?|\n/g, " ");
+}
+
+function fillSKUNote(field, value) {
+  field.defaultValue = value;
+  field.value = singleLineNote(value);
+}
+
+function readSKUNote(field) {
+  const original = field.defaultValue;
+  return field.value === singleLineNote(original) ? original : field.value;
+}
+
 function addSKU(entry = {}) {
-  if (skuList.children.length >= 100) return;
+  if (skuTable.tBodies.length >= 100) return;
   const block = byId("sku-template").content.firstElementChild.cloneNode(true);
   for (const field of block.querySelectorAll("[data-sku]")) {
-    field.value = entry[field.dataset.sku] ?? "";
+    const value = entry[field.dataset.sku] ?? "";
+    if (field.dataset.sku === "notes") {
+      fillSKUNote(field, value);
+    } else {
+      field.value = value;
+    }
   }
   mountLogistics(block.querySelector("[data-sku-logistics]"), entry.overrides, false);
   const upload = block.querySelector("[data-image-upload]");
@@ -579,17 +598,29 @@ function addSKU(entry = {}) {
   if (entry.imageId) {
     setProductImage(upload, { id: entry.imageId, url: `/api/images/${entry.imageId}` });
   }
-  skuList.append(block);
+  skuTable.append(block);
   updateSKULabels();
   return block;
 }
 
 function updateSKULabels() {
-  Array.from(skuList.children).forEach((block, index) => {
-    block.querySelector("h3").textContent = `SKU ${index + 1}`;
-    block.querySelector("[data-remove-sku]").hidden = skuList.children.length === 1;
+  Array.from(skuTable.tBodies).forEach((block, index) => {
+    const number = index + 1;
+    const overrides = block.querySelector(".sku-overrides");
+    const toggle = block.querySelector("[data-toggle-sku-overrides]");
+    const remove = block.querySelector("[data-remove-sku]");
+    overrides.id = `sku-overrides-${number}`;
+    toggle.setAttribute("aria-controls", overrides.id);
+    toggle.setAttribute("aria-label", `SKU ${number} 物流覆盖`);
+    remove.setAttribute("aria-label", `移除 SKU ${number}`);
+    remove.hidden = skuTable.tBodies.length === 1;
   });
-  byId("add-sku").disabled = skuList.children.length >= 100;
+  byId("add-sku").disabled = skuTable.tBodies.length >= 100;
+}
+
+function setSKUOverridesOpen(block, open) {
+  block.querySelector(".sku-overrides").hidden = !open;
+  block.querySelector("[data-toggle-sku-overrides]").setAttribute("aria-expanded", String(open));
 }
 
 function clearImages() {
@@ -719,8 +750,8 @@ function mountLogistics(container, values = {}, required) {
 function readLogistics(container) {
   const values = {};
   const reject = (field, text) => {
-    const details = field.closest("details");
-    if (details) details.open = true;
+    const block = field.closest(".sku-block");
+    if (block) setSKUOverridesOpen(block, true);
     field.focus();
     throw new Error(text);
   };
@@ -745,14 +776,16 @@ function productPayload() {
   const fields = productForm.elements;
   const payload = new FormData();
   const cover = state.productImages.get(coverUpload);
-  const skus = Array.from(skuList.children, (block, index) => {
+  const skus = Array.from(skuTable.tBodies, (block, index) => {
     const image = state.productImages.get(block.querySelector("[data-image-upload]"));
     const entry = {
       imageId: image?.id ?? 0,
       overrides: readLogistics(block.querySelector("[data-sku-logistics]")),
     };
     for (const field of block.querySelectorAll("[data-sku]")) {
-      entry[field.dataset.sku] = field.type === "number" ? field.valueAsNumber : field.value;
+      const key = field.dataset.sku;
+      if (key === "notes") entry.notes = readSKUNote(field);
+      else entry[key] = field.type === "number" ? field.valueAsNumber : field.value;
     }
     if (image?.file) payload.append(`sku-image-${index}`, image.file);
     return entry;
@@ -803,7 +836,8 @@ function draftFieldKey(field) {
 
 function readDraftFields(container, selector) {
   return Object.fromEntries(Array.from(container.querySelectorAll(selector), (field) => [
-    draftFieldKey(field), field.type === "checkbox" ? field.checked : field.value,
+    draftFieldKey(field), field.dataset.sku === "notes" ? readSKUNote(field) :
+      field.type === "checkbox" ? field.checked : field.value,
   ]));
 }
 
@@ -812,7 +846,9 @@ function restoreDraftFields(container, selector, values) {
   for (const field of container.querySelectorAll(selector)) {
     const value = values[draftFieldKey(field)];
     if (value === undefined || field.readOnly) continue;
-    if (field.type === "checkbox") field.checked = value;
+    if (field.dataset.sku === "notes") {
+      fillSKUNote(field, value);
+    } else if (field.type === "checkbox") field.checked = value;
     else if (!field.options || Array.from(field.options).some((option) => option.value === value)) field.value = value;
   }
 }
@@ -834,7 +870,7 @@ function readDialogDraft(dialog) {
   if (dialog === productDialog) {
     draft.cover = readDraftImage(coverUpload);
     draft.logistics = readDraftFields(byId("spu-logistics"), "[data-logistics]");
-    draft.skus = Array.from(skuList.children, (block) => ({
+    draft.skus = Array.from(skuTable.tBodies, (block) => ({
       fields: readDraftFields(block, "[data-sku], [data-logistics]"),
       image: readDraftImage(block.querySelector("[data-image-upload]")),
     }));
@@ -961,11 +997,17 @@ byId("add-sku").addEventListener("click", () => {
   const block = addSKU();
   if (!block) return;
   markDraftDirty(productDialog);
-  block.querySelector("input").focus();
+  block.querySelector('[data-sku="code"]').focus();
 });
-skuList.addEventListener("click", (event) => {
-  if (!event.target.closest("[data-remove-sku]") || skuList.children.length <= 1) return;
+skuTable.addEventListener("click", (event) => {
   const block = event.target.closest(".sku-block");
+  if (!block) return;
+  const toggle = event.target.closest("[data-toggle-sku-overrides]");
+  if (toggle) {
+    setSKUOverridesOpen(block, toggle.getAttribute("aria-expanded") === "false");
+    return;
+  }
+  if (!event.target.closest("[data-remove-sku]") || skuTable.tBodies.length <= 1) return;
   setProductImage(block.querySelector("[data-image-upload]"));
   block.remove();
   updateSKULabels();
@@ -974,8 +1016,8 @@ skuList.addEventListener("click", (event) => {
 });
 
 productForm.addEventListener("invalid", (event) => {
-  const details = event.target.closest(".sku-overrides");
-  if (details) details.open = true;
+  const overrides = event.target.closest(".sku-overrides");
+  if (overrides) setSKUOverridesOpen(overrides.closest(".sku-block"), true);
 }, true);
 
 function imageError(file) {
