@@ -11,6 +11,11 @@ const productForm = byId("product-form");
 const categoryForm = byId("category-form");
 const marketForm = byId("market-form");
 const rateForm = byId("rate-form");
+const dialogs = [productDialog, categoryDialog, marketDialog, rateDialog];
+const dialogDrafts = new WeakMap();
+const unsavedDrafts = new Map();
+let draftDatabase;
+let dialogOpenRequest = 0;
 const syncRates = byId("sync-rates");
 const skuList = byId("sku-list");
 const coverUpload = byId("cover-upload");
@@ -110,14 +115,17 @@ async function request(path, options = {}) {
     init.body = JSON.stringify(options.body);
   }
   const response = await fetch(`/api${path}`, init);
-  if (response.status === 401 && path !== "/session") showLogin();
+  if (response.status === 401 && path !== "/session") await showLogin();
   if (response.status === 204) return null;
   const payload = await response.json().catch(() => null);
   if (!response.ok) throw new Error(payload?.error || `请求失败（${response.status}）`);
   return payload;
 }
 
-function showLogin() {
+async function showLogin() {
+  dialogOpenRequest++;
+  workspace.hidden = true;
+  await Promise.all(dialogs.map((dialog) => closeDialog(dialog)));
   state.quoteRequest++;
   state.rateRequest++;
   Object.assign(mcpState, { source: "", token: "", busy: false, failed: false, sequence: mcpState.sequence + 1 });
@@ -141,13 +149,8 @@ function showLogin() {
   categoryForm.reset();
   marketForm.reset();
   rateForm.reset();
-  closeDialog(productDialog);
-  closeDialog(categoryDialog);
   skuList.replaceChildren();
-  closeDialog(marketDialog);
-  closeDialog(rateDialog);
   byId("startup").hidden = true;
-  workspace.hidden = true;
   loginView.hidden = false;
   byId("login-form").elements.code.focus();
 }
@@ -156,7 +159,7 @@ async function start() {
   const session = await request("/session");
   byId("logout").hidden = !session.required;
   if (!session.authenticated) {
-    showLogin();
+    await showLogin();
     return;
   }
   const [products, categories, markets, rates] = await Promise.all([
@@ -523,7 +526,7 @@ async function loadQuotes(id, code, refresh = false) {
   }
 }
 
-function openProduct(item) {
+function prepareProduct(item, draft) {
   state.productId = item?.id || 0;
   productForm.reset();
   clearImages();
@@ -536,14 +539,22 @@ function openProduct(item) {
   categories.value = item?.categoryId || 0;
   fillForm(productForm, item || {}, ["name", "description"]);
   mountLogistics(byId("spu-logistics"), item?.logistics, true);
-  const coverId = item?.images[0];
-  if (coverId) setProductImage(coverUpload, { id: coverId, url: `/api/images/${coverId}` });
-  for (const entry of item?.skus || [{}]) addSKU(entry);
-  productDialog.showModal();
-  productDialog.querySelector(".dialog-body").scrollTop = 0;
+  if (draft) {
+    restoreDraftFields(byId("spu-logistics"), "[data-logistics]", draft.logistics);
+    restoreDraftImage(coverUpload, draft.cover);
+    for (const sku of draft.skus) {
+      const block = addSKU();
+      restoreDraftFields(block, "[data-sku], [data-logistics]", sku.fields);
+      restoreDraftImage(block.querySelector("[data-image-upload]"), sku.image);
+    }
+  } else {
+    const coverId = item?.images[0];
+    if (coverId) setProductImage(coverUpload, { id: coverId, url: `/api/images/${coverId}` });
+    for (const entry of item?.skus || [{}]) addSKU(entry);
+  }
 }
 
-function openCategory(item) {
+function prepareCategory(item) {
   state.categoryId = item?.id || 0;
   categoryForm.reset();
   message(byId("category-error"));
@@ -554,7 +565,6 @@ function openCategory(item) {
   remove.hidden = !item;
   remove.disabled = inUse;
   byId("category-in-use").hidden = !inUse;
-  categoryDialog.showModal();
 }
 
 function addSKU(entry = {}) {
@@ -634,6 +644,7 @@ function mountImageUpload(upload) {
   });
   remove.addEventListener("click", () => {
     setProductImage(upload);
+    markDraftDirty(productDialog);
     picker.focus();
   });
   for (const type of ["dragenter", "dragover"]) {
@@ -665,9 +676,10 @@ function selectProductImage(upload, files) {
     return;
   }
   setProductImage(upload, { file, url: URL.createObjectURL(file) });
+  markDraftDirty(productDialog);
 }
 
-function openMarket(profile) {
+function prepareMarket(profile) {
   state.marketId = profile?.id || 0;
   marketForm.reset();
   message(byId("market-error"));
@@ -678,20 +690,16 @@ function openMarket(profile) {
   fillForm(marketForm, profile || { decimals: 2, feePercent: 0, discountPercent: 0, fixedFee: 0, margin: 0 },
     ["name", "platform", "currency", "freightRate", "feePercent", "discountPercent", "fixedFee", "margin", "decimals"]);
   if (profile?.fixedFeePending) marketForm.elements.fixedFee.value = "";
-  marketDialog.showModal();
-  marketDialog.querySelector(".dialog-body").scrollTop = 0;
 }
 
-function openRate(rate) {
+function prepareRate(rate) {
   rateForm.reset();
   message(byId("rate-error"));
   byId("rate-dialog-title").textContent = rate ? `编辑 ${rate.currency} 汇率` : "添加币种";
   fillForm(rateForm, rate || {}, ["currency", "manualRate"]);
   rateForm.elements.currency.readOnly = Boolean(rate);
   rateForm.elements.autoSync.checked = rate?.autoSync ?? true;
-  rateForm.elements.manualRate.required = !rateForm.elements.autoSync.checked;
-  rateDialog.showModal();
-  (rate ? rateForm.elements.manualRate : rateForm.elements.currency).focus();
+  return rate ? rateForm.elements.manualRate : rateForm.elements.currency;
 }
 
 function fillForm(form, values, names) {
@@ -769,9 +777,117 @@ function marketPayload() {
   };
 }
 
-function closeDialog(dialog) {
-  dialog.close();
-  if (dialog === productDialog) clearImages();
+function openDraftDatabase() {
+  return draftDatabase ??= new Promise((resolve, reject) => {
+    const request = indexedDB.open("farshore", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("dialogDrafts");
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function draftRequest(method, key, value) {
+  const database = await openDraftDatabase();
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction("dialogDrafts", method === "get" ? "readonly" : "readwrite");
+    const store = transaction.objectStore("dialogDrafts");
+    const request = method === "put" ? store.put(value, key) : store[method](key);
+    transaction.oncomplete = () => resolve(request.result);
+    transaction.onabort = () => reject(transaction.error);
+  });
+}
+
+function draftFieldKey(field) {
+  return field.name || field.dataset.sku || field.dataset.logistics;
+}
+
+function readDraftFields(container, selector) {
+  return Object.fromEntries(Array.from(container.querySelectorAll(selector), (field) => [
+    draftFieldKey(field), field.type === "checkbox" ? field.checked : field.value,
+  ]));
+}
+
+function restoreDraftFields(container, selector, values) {
+  if (!values) return;
+  for (const field of container.querySelectorAll(selector)) {
+    const value = values[draftFieldKey(field)];
+    if (value === undefined || field.readOnly) continue;
+    if (field.type === "checkbox") field.checked = value;
+    else if (!field.options || Array.from(field.options).some((option) => option.value === value)) field.value = value;
+  }
+}
+
+function readDraftImage(upload) {
+  const image = state.productImages.get(upload);
+  if (image?.file) return { file: image.file };
+  return image ? { id: image.id } : null;
+}
+
+function restoreDraftImage(upload, image) {
+  if (!image) return;
+  const url = image.file ? URL.createObjectURL(image.file) : `/api/images/${image.id}`;
+  setProductImage(upload, { ...image, url });
+}
+
+function readDialogDraft(dialog) {
+  const draft = { fields: readDraftFields(dialog, "[name]") };
+  if (dialog === productDialog) {
+    draft.cover = readDraftImage(coverUpload);
+    draft.logistics = readDraftFields(byId("spu-logistics"), "[data-logistics]");
+    draft.skus = Array.from(skuList.children, (block) => ({
+      fields: readDraftFields(block, "[data-sku], [data-logistics]"),
+      image: readDraftImage(block.querySelector("[data-image-upload]")),
+    }));
+  }
+  return draft;
+}
+
+async function openDialog(dialog, prepare, item) {
+  const sequence = ++dialogOpenRequest;
+  const key = `${dialog.id}:${item?.id ?? item?.currency ?? "new"}`;
+  const draft = unsavedDrafts.has(key) ? unsavedDrafts.get(key) : await draftRequest("get", key).catch(() => undefined);
+  if (sequence !== dialogOpenRequest || workspace.hidden || dialogs.some((entry) => entry.open)) return;
+
+  const focus = prepare(item, draft);
+  restoreDraftFields(dialog, "[name]", draft?.fields);
+  if (dialog === rateDialog) syncRateFields();
+  dialogDrafts.set(dialog, { key, dirty: false });
+  dialog.showModal();
+  dialog.querySelector(".dialog-body").scrollTop = 0;
+  focus?.focus();
+}
+
+function markDraftDirty(dialog) {
+  const draft = dialogDrafts.get(dialog);
+  if (draft) draft.dirty = true;
+}
+
+function closeDialog(dialog, { discardDraft = false } = {}) {
+  const draft = dialogDrafts.get(dialog);
+  if (draft?.closing) return draft.closing;
+  if (!dialog.open) return;
+
+  const close = () => {
+    dialogDrafts.delete(dialog);
+    dialog.inert = false;
+    dialog.close();
+    if (dialog === productDialog) clearImages();
+  };
+  if (!draft || (!discardDraft && !draft.dirty)) {
+    close();
+    return;
+  }
+
+  const value = discardDraft ? undefined : readDialogDraft(dialog);
+  dialog.inert = true;
+  draft.closing = draftRequest(discardDraft ? "delete" : "put", draft.key, value)
+    .then(() => unsavedDrafts.delete(draft.key))
+    .catch(() => {
+      unsavedDrafts.set(draft.key, value);
+      notice(discardDraft ? "无法清除此浏览器中的表单草稿" : "草稿暂存在当前页面，无法保存到浏览器", true);
+    })
+    .finally(close);
+  return draft.closing;
 }
 
 async function submitDialog(form, errorElement, handler) {
@@ -817,14 +933,14 @@ document.addEventListener("click", (event) => {
   }
   const id = Number(target.dataset.id);
   switch (target.dataset.action) {
-    case "new-product": openProduct(); break;
-    case "edit-product": openProduct(state.products.find((item) => item.id === id)); break;
-    case "new-category": openCategory(); break;
-    case "edit-category": openCategory(state.categories.find((item) => item.id === id)); break;
-    case "new-market": openMarket(); break;
-    case "edit-market": openMarket(state.markets.find((item) => item.id === id)); break;
-    case "new-rate": openRate(); break;
-    case "edit-rate": openRate(state.rates.find((rate) => rate.currency === target.dataset.id)); break;
+    case "new-product": openDialog(productDialog, prepareProduct); break;
+    case "edit-product": openDialog(productDialog, prepareProduct, state.products.find((item) => item.id === id)); break;
+    case "new-category": openDialog(categoryDialog, prepareCategory); break;
+    case "edit-category": openDialog(categoryDialog, prepareCategory, state.categories.find((item) => item.id === id)); break;
+    case "new-market": openDialog(marketDialog, prepareMarket); break;
+    case "edit-market": openDialog(marketDialog, prepareMarket, state.markets.find((item) => item.id === id)); break;
+    case "new-rate": openDialog(rateDialog, prepareRate); break;
+    case "edit-rate": openDialog(rateDialog, prepareRate, state.rates.find((rate) => rate.currency === target.dataset.id)); break;
     case "quote-product":
       state.selectedProduct = id;
       state.selectedSKU = "";
@@ -833,20 +949,27 @@ document.addEventListener("click", (event) => {
   }
 });
 
-for (const dialog of [productDialog, categoryDialog, marketDialog, rateDialog]) {
+for (const dialog of dialogs) {
+  dialog.addEventListener("input", () => markDraftDirty(dialog));
   dialog.addEventListener("cancel", (event) => {
     event.preventDefault();
     if (!dialog.querySelector("form").dataset.busy) closeDialog(dialog);
   });
 }
 
-byId("add-sku").addEventListener("click", () => addSKU()?.querySelector("input").focus());
+byId("add-sku").addEventListener("click", () => {
+  const block = addSKU();
+  if (!block) return;
+  markDraftDirty(productDialog);
+  block.querySelector("input").focus();
+});
 skuList.addEventListener("click", (event) => {
   if (!event.target.closest("[data-remove-sku]") || skuList.children.length <= 1) return;
   const block = event.target.closest(".sku-block");
   setProductImage(block.querySelector("[data-image-upload]"));
   block.remove();
   updateSKULabels();
+  markDraftDirty(productDialog);
   byId("add-sku").focus();
 });
 
@@ -879,7 +1002,7 @@ productForm.addEventListener("submit", (event) => {
     });
     state.products = upsert(state.products, item, productSort);
     if (state.view === "pricing" && !id) state.selectedProduct = item.id;
-    closeDialog(productDialog);
+    await closeDialog(productDialog, { discardDraft: true });
     render();
     notice("商品已保存");
   });
@@ -893,15 +1016,17 @@ categoryForm.addEventListener("submit", (event) => {
       method: id ? "PUT" : "POST", body: { name: categoryForm.elements.name.value },
     });
     state.categories = upsert(state.categories, item, categorySort);
-    closeDialog(categoryDialog);
+    await closeDialog(categoryDialog, { discardDraft: true });
     render();
     notice("分类已保存");
   });
 });
 
-rateForm.elements.autoSync.addEventListener("change", () => {
+function syncRateFields() {
   rateForm.elements.manualRate.required = !rateForm.elements.autoSync.checked;
-});
+}
+
+rateForm.elements.autoSync.addEventListener("change", syncRateFields);
 
 rateForm.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -917,7 +1042,7 @@ rateForm.addEventListener("submit", (event) => {
     });
     state.rates = [...state.rates.filter((item) => item.currency !== rate.currency), rate]
       .sort((left, right) => left.currency.localeCompare(right.currency));
-    closeDialog(rateDialog);
+    await closeDialog(rateDialog, { discardDraft: true });
     render();
     notice("汇率已保存");
   });
@@ -956,7 +1081,7 @@ marketForm.addEventListener("submit", (event) => {
       method: id ? "PUT" : "POST", body: marketPayload(),
     });
     state.markets = upsert(state.markets, profile, marketSort);
-    closeDialog(marketDialog);
+    await closeDialog(marketDialog, { discardDraft: true });
     render();
     notice("市场配置已保存");
   });
@@ -968,7 +1093,7 @@ byId("delete-product").addEventListener("click", () => {
   submitDialog(productForm, byId("product-error"), async () => {
     await request(`/products/${item.id}`, { method: "DELETE" });
     state.products = state.products.filter((product) => product.id !== item.id);
-    closeDialog(productDialog);
+    await closeDialog(productDialog, { discardDraft: true });
     render();
     notice("商品已删除");
   });
@@ -980,7 +1105,7 @@ byId("delete-category").addEventListener("click", () => {
   submitDialog(categoryForm, byId("category-error"), async () => {
     await request(`/categories/${item.id}`, { method: "DELETE" });
     state.categories = state.categories.filter((entry) => entry.id !== item.id);
-    closeDialog(categoryDialog);
+    await closeDialog(categoryDialog, { discardDraft: true });
     render();
     notice("分类已删除");
   });
@@ -992,7 +1117,7 @@ byId("delete-market").addEventListener("click", () => {
   submitDialog(marketForm, byId("market-error"), async () => {
     await request(`/markets/${profile.id}`, { method: "DELETE" });
     state.markets = state.markets.filter((market) => market.id !== profile.id);
-    closeDialog(marketDialog);
+    await closeDialog(marketDialog, { discardDraft: true });
     render();
     notice("市场配置已删除");
   });
@@ -1045,7 +1170,7 @@ byId("login-form").addEventListener("submit", async (event) => {
 byId("logout").addEventListener("click", async () => {
   try {
     await request("/session", { method: "DELETE" });
-    showLogin();
+    await showLogin();
   } catch (error) {
     notice(error.message, true);
   }
