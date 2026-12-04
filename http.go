@@ -229,9 +229,14 @@ func readUpload(header *multipart.FileHeader) (upload, error) {
 		return upload{}, errors.New("无法读取图片或图片超过 5 MB")
 	}
 	config, format, err := image.DecodeConfig(bytes.NewReader(content))
+	if err == image.ErrFormat {
+		if width, height := webPDimensions(content); width > 0 && height > 0 {
+			config.Width, config.Height, format, err = width, height, "webp", nil
+		}
+	}
 	if err != nil || config.Width < 1 || config.Height < 1 || config.Width > 16000 || config.Height > 16000 ||
 		int64(config.Width)*int64(config.Height) > 40_000_000 {
-		return upload{}, errors.New("请上传 JPG、PNG 或 GIF 图片，且像素总数不超过 4000 万")
+		return upload{}, errors.New("请上传 JPG、PNG、GIF 或 WebP 图片，且像素总数不超过 4000 万")
 	}
 	return upload{"image/" + format, content}, nil
 }

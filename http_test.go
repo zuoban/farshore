@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/csv"
+	"encoding/hex"
 	"encoding/json"
 	"image"
 	"image/png"
@@ -152,6 +153,10 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 		t.Fatalf("unexpected cookie flags: %+v", cookie)
 	}
 
+	webp, err := hex.DecodeString(losslessWebPHex)
+	if err != nil {
+		t.Fatal(err)
+	}
 	save := func(method, path string, item product, status int, imageFields ...string) *httptest.ResponseRecorder {
 		t.Helper()
 		var buffer bytes.Buffer
@@ -164,6 +169,16 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, field := range imageFields {
+			if strings.HasPrefix(field, "sku-image-") {
+				picture, err := form.CreateFormFile(field, "picture.webp")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := picture.Write(webp); err != nil {
+					t.Fatal(err)
+				}
+				continue
+			}
 			picture, err := form.CreateFormFile(field, "picture.png")
 			if err != nil {
 				t.Fatal(err)
@@ -222,6 +237,10 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	picture := send("GET", imagePath, "", nil, cookie, 200)
 	if picture.Header().Get("Content-Type") != "image/png" {
 		t.Fatalf("unexpected media type: %s", picture.Header().Get("Content-Type"))
+	}
+	picture = send("GET", originalSKUImagePath, "", nil, cookie, 200)
+	if picture.Header().Get("Content-Type") != "image/webp" || !bytes.Equal(picture.Body.Bytes(), webp) {
+		t.Fatalf("expected the original WebP with image/webp, got %s", picture.Header().Get("Content-Type"))
 	}
 
 	item.Name = "收纳盒（更新）"

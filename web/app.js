@@ -700,7 +700,7 @@ function setProductImage(upload, image = null) {
   upload.querySelector("[data-remove-image]").hidden = !image;
   const action = `${image ? "更换" : "添加"}${label}`;
   picker.setAttribute("aria-label", `点击或拖入图片以${action}`);
-  picker.title = `${action}（JPG、PNG、GIF，最大 5 MB）`;
+  picker.title = `${action}（JPG、PNG、GIF、WebP，最大 5 MB）`;
   tile.classList.remove("is-dragging");
   message(upload.querySelector("[data-image-filename]"), image?.file?.name);
   message(upload.querySelector("[data-image-error]"));
@@ -1248,8 +1248,8 @@ productForm.addEventListener("invalid", (event) => {
 
 function imageError(file) {
   if (file.size > 5 * 1024 * 1024) return "单张图片最多 5 MB";
-  const accepted = file.type ? ["image/jpeg", "image/png", "image/gif"].includes(file.type) : /\.(jpe?g|png|gif)$/i.test(file.name);
-  if (!file.size || !accepted) return "请上传 JPG、PNG 或 GIF 图片";
+  const accepted = file.type ? ["image/jpeg", "image/png", "image/gif", "image/webp"].includes(file.type) : /\.(jpe?g|png|gif|webp)$/i.test(file.name);
+  if (!file.size || !accepted) return "请上传 JPG、PNG、GIF 或 WebP 图片";
   return "";
 }
 
