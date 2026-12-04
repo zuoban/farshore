@@ -18,6 +18,7 @@
     <symbol id="icon-connect" viewBox="0 0 24 24"><path d="M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-12 0V8Zm6 9v4"/></symbol>
     <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
     <symbol id="icon-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="icon-grip" viewBox="0 0 24 24"><path stroke-width="3" d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01"/></symbol>
     <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></symbol>
     <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
@@ -298,10 +299,15 @@
               <div id="spu-logistics"></div>
             </section>
             <section id="product-skus" class="surface product-form-section" aria-labelledby="product-skus-title" tabindex="-1">
-              <h2 id="product-skus-title">SKU 信息</h2>
+              <header class="product-section-header">
+                <h2 id="product-skus-title">SKU 信息</h2>
+                <p id="sku-sort-help" class="field-help" hidden>拖动手柄调整顺序，也可聚焦手柄后按 ↑ 或 ↓。</p>
+              </header>
+              <span id="sku-sort-status" role="status"></span>
               <table id="sku-table" role="table" aria-labelledby="product-skus-title">
                 <thead role="rowgroup">
                   <tr role="row">
+                    <th class="sku-sort-cell" role="columnheader" scope="col" hidden>排序</th>
                     <th role="columnheader" scope="col">SKU 编码</th>
                     <th role="columnheader" scope="col">SKU 名称</th>
                     <th role="columnheader" scope="col">采购成本 <span class="product-section-meta">CNY/件</span></th>
@@ -329,6 +335,9 @@
   <template id="sku-template">
     <tbody class="sku-block" role="rowgroup">
       <tr class="sku-entry" role="row">
+        <td class="sku-sort-cell" role="cell" hidden>
+          <button class="button secondary sku-sort-handle" type="button" aria-describedby="sku-sort-help" aria-keyshortcuts="ArrowUp ArrowDown"><svg class="icon" aria-hidden="true"><use href="#icon-grip"/></svg></button>
+        </td>
         <td role="cell"><label><span class="sku-field-label">SKU 编码</span><input data-sku="code" aria-label="SKU 编码" maxlength="80" required></label></td>
         <td role="cell"><label><span class="sku-field-label">SKU 名称</span><input data-sku="name" aria-label="SKU 名称" maxlength="120" required></label></td>
         <td role="cell"><label><span class="sku-field-label">采购成本（CNY/件）</span><input data-sku="cost" aria-label="单件采购成本（CNY）" type="number" inputmode="decimal" step="any" min="0" max="100000000" required></label></td>

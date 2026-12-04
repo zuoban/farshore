@@ -83,6 +83,8 @@ quote_sku {"productId":123,"skuCode":"BOX-S"}
 
 编辑商品时，本次新选的封面和 SKU 图片合计最多 48 MiB，每张最多 5 MiB。商品保存和删除会校验版本。网页发现服务器上有更新时会保留草稿，载入最新版本后可打开旧草稿查看并重新应用需要的修改。
 
+在「SKU 信息」中拖动手柄调整同一商品内的 SKU 顺序。也可以用 Tab 聚焦手柄，再按 ↑ 或 ↓ 移动。保存商品后，定价下拉菜单和 CSV 报价均使用该顺序。
+
 直接调用 HTTP API 时，通过 `GET /api/products/:id` 读取商品详情和 `revision`。更新商品时在 multipart 的 `product` JSON 中发送该版本，删除时传入 `?revision=<revision>`。缺少版本返回 `428`，版本已变更返回 `409`。
 
 在「商品定价」点击「导出商品全部 SKU」，即可下载该商品在各市场平台的 CSV 报价。CSV 包含建议标价、折后售价、预计利润、使用的汇率及其时效，以及缺少配置时无法报价的原因。也可读取 `GET /api/products/:id/quotes.csv`。

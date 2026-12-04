@@ -417,14 +417,15 @@ fieldset legend { padding: 0; margin-bottom: 12px; font-size: 15px; font-weight:
 .image-error { margin-top: 8px; }
 #sku-table { margin-bottom: 16px; border: 1px solid var(--line); border-radius: var(--radius); border-collapse: separate; border-spacing: 0; table-layout: fixed; }
 #sku-table :is(th, td) { padding: 8px; }
-#sku-table :is(th, td):first-child { padding-inline-start: 12px; }
+#sku-table :is(th, td):nth-child(1 of :where(:not([hidden]))) { padding-inline-start: 12px; }
 #sku-table :is(th, td):last-child { padding-inline-end: 12px; }
 #sku-table th { border-top: 0; font-weight: 500; white-space: nowrap; }
-#sku-table th:first-child { border-start-start-radius: calc(var(--radius) - 1px); }
+#sku-table th:nth-child(1 of :not([hidden])) { border-start-start-radius: calc(var(--radius) - 1px); }
 #sku-table th:last-child { border-start-end-radius: calc(var(--radius) - 1px); }
-#sku-table th:nth-child(3) { width: 152px; }
-#sku-table th:nth-child(5) { width: 88px; }
-#sku-table th:nth-child(6) { width: 116px; }
+#sku-table th.sku-sort-cell { width: 64px; }
+#sku-table th:nth-child(4) { width: 152px; }
+#sku-table th:nth-child(6) { width: 88px; }
+#sku-table th:last-child { width: 116px; }
 #sku-table :where(.sku-block + .sku-block) .sku-entry > td { border-top: 1px solid var(--line); }
 #sku-table .sku-entry > td { vertical-align: top; border-bottom: 0; }
 #sku-table tr:hover { background: transparent; }
@@ -435,6 +436,13 @@ fieldset legend { padding: 0; margin-bottom: 12px; font-size: 15px; font-weight:
 .sku-entry .image-error { padding: 8px; font-size: 12px; overflow-wrap: anywhere; }
 .sku-actions { display: grid; justify-items: start; }
 .sku-actions .button { min-height: 32px; padding: 4px 8px; font-size: 13px; }
+.sku-sort-cell .sku-sort-handle { width: 44px; min-height: 40px; padding: 0; cursor: grab; touch-action: none; user-select: none; }
+body:has(.sku-dragging), #sku-table:has(.sku-dragging) .sku-sort-handle { cursor: grabbing; user-select: none; }
+.sku-dragging { opacity: .5; background: var(--accent-soft); }
+.sku-drop-before .sku-entry > td { box-shadow: inset 0 3px var(--accent); }
+.sku-drop-after > tr:last-child:not([hidden]) > td,
+.sku-drop-after:has(.sku-overrides[hidden]) .sku-entry > td { box-shadow: inset 0 -3px var(--accent); }
+#sku-sort-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .sku-actions [aria-expanded="true"] { background: var(--raised); color: var(--ink); }
 .sku-actions [aria-expanded="true"] .icon { rotate: 180deg; }
 #sku-table .sku-overrides > td { padding: 16px; border-top: 1px solid var(--line); background: var(--rail); }
@@ -486,9 +494,14 @@ fieldset legend { padding: 0; margin-bottom: 12px; font-size: 15px; font-weight:
   #sku-table { display: grid; gap: 12px; border: 0; }
   #sku-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   #sku-table .sku-block { display: block; border: 1px solid var(--line); border-radius: var(--radius); }
-  #sku-table .sku-entry { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 12px; padding: 12px; }
-  #sku-table .sku-entry > td { min-width: 0; padding: 0; border: 0; }
-  #sku-table .sku-entry > td:nth-child(n + 5) { align-self: start; }
+  #sku-table .sku-entry { display: grid; grid-template-columns: repeat(2, 44px minmax(0, 1fr)); align-items: end; gap: 12px 8px; padding: 12px; }
+  #sku-table .sku-entry > td { grid-column: span 2; min-width: 0; padding: 0; border: 0; }
+  #sku-table .sku-entry > :is(.sku-sort-cell, .sku-sort-cell:not([hidden]) + td) { grid-column: auto; }
+  #sku-table .sku-entry > td:nth-last-child(-n + 2) { align-self: start; }
+  .sku-sort-cell .sku-sort-handle { min-height: 44px; }
+  #sku-table .sku-drop-before { box-shadow: 0 -3px var(--accent); }
+  #sku-table .sku-drop-after { box-shadow: 0 3px var(--accent); }
+  #sku-table :is(.sku-drop-before, .sku-drop-after) td { box-shadow: none; }
   .sku-field-label { display: block; margin-bottom: 4px; }
   .sku-actions { justify-items: end; }
   .sku-actions .button { min-height: 40px; }

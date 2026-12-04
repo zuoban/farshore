@@ -17,6 +17,7 @@ let draftDatabase;
 let dialogOpenRequest = 0;
 let productEditor;
 let productMutation;
+let skuDrag;
 const syncRates = byId("sync-rates");
 const skuTable = byId("sku-table");
 const coverUpload = byId("cover-upload");
@@ -581,10 +582,12 @@ async function loadQuotes(id, code, refresh = false) {
 }
 
 function prepareProduct(item, draft) {
+  cancelSKUDrag();
   productForm.reset();
   clearImages();
   for (const block of [...skuTable.tBodies]) block.remove();
   message(byId("product-error"));
+  byId("sku-sort-status").textContent = "";
   byId("delete-product").hidden = !item;
   const categories = productForm.elements.categoryId;
   categories.replaceChildren(new Option("未分类", 0), ...state.categories.map((entry) => new Option(entry.name, entry.id)));
@@ -656,18 +659,73 @@ function addSKU(entry = {}) {
 }
 
 function updateSKULabels() {
-  Array.from(skuTable.tBodies).forEach((block, index) => {
+  const blocks = Array.from(skuTable.tBodies);
+  const sortable = blocks.length > 1;
+  const headers = skuTable.tHead.rows[0].cells;
+  headers[0].hidden = !sortable;
+  blocks.forEach((block, index) => {
     const number = index + 1;
     const overrides = block.querySelector(".sku-overrides");
     const toggle = block.querySelector("[data-toggle-sku-overrides]");
     const remove = block.querySelector("[data-remove-sku]");
+    const handle = block.querySelector(".sku-sort-handle");
     overrides.id = `sku-overrides-${number}`;
     toggle.setAttribute("aria-controls", overrides.id);
     toggle.setAttribute("aria-label", `SKU ${number} 物流覆盖`);
     remove.setAttribute("aria-label", `移除 SKU ${number}`);
-    remove.hidden = skuTable.tBodies.length === 1;
+    remove.hidden = handle.closest(".sku-sort-cell").hidden = !sortable;
+    overrides.cells[0].colSpan = sortable ? headers.length : headers.length - 1;
+    handle.setAttribute("aria-label", `调整第 ${number} 个 SKU 的顺序`);
   });
-  byId("add-sku").disabled = skuTable.tBodies.length >= 100;
+  byId("add-sku").disabled = blocks.length >= 100;
+  byId("sku-sort-help").hidden = !sortable;
+}
+
+function moveSKU(block, before) {
+  skuTable.insertBefore(block, before);
+  updateSKULabels();
+  markProductDraftDirty();
+  const position = Array.from(skuTable.tBodies).indexOf(block) + 1;
+  byId("sku-sort-status").textContent = `已将 SKU 移到第 ${position} 项，共 ${skuTable.tBodies.length} 项。`;
+}
+
+function skuDropAnchor(block, x, y) {
+  const bounds = skuTable.getBoundingClientRect();
+  if (x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom) return;
+  for (const candidate of skuTable.tBodies) {
+    if (candidate === block) continue;
+    const { top, height } = candidate.getBoundingClientRect();
+    if (y < top + height / 2) return candidate === block.nextElementSibling ? undefined : candidate;
+  }
+  if (block.nextElementSibling) return null;
+}
+
+function updateSKUDrag() {
+  const { block, x, y } = skuDrag;
+  const bounds = skuTable.getBoundingClientRect();
+  if (x >= bounds.left && x <= bounds.right) {
+    const edge = 64;
+    const distance = Math.min(0, y - edge) + Math.max(0, y - (window.innerHeight - edge));
+    if (distance) window.scrollBy(0, distance / 4);
+  }
+  const anchor = skuDropAnchor(block, x, y);
+  if (anchor !== skuDrag.anchor) {
+    skuDrag.marker?.classList.remove("sku-drop-before", "sku-drop-after");
+    skuDrag.anchor = anchor;
+    skuDrag.marker = anchor === null ? skuTable.lastElementChild : anchor;
+    skuDrag.marker?.classList.add(anchor ? "sku-drop-before" : "sku-drop-after");
+  }
+  skuDrag.frame = requestAnimationFrame(updateSKUDrag);
+}
+
+function cancelSKUDrag() {
+  if (!skuDrag) return;
+  const { block, pointerId, frame, marker } = skuDrag;
+  skuDrag = undefined;
+  cancelAnimationFrame(frame);
+  block.classList.remove("sku-dragging");
+  marker?.classList.remove("sku-drop-before", "sku-drop-after");
+  if (skuTable.hasPointerCapture(pointerId)) skuTable.releasePointerCapture(pointerId);
 }
 
 function setSKUOverridesOpen(block, open) {
@@ -1035,6 +1093,7 @@ async function writeProductDraft(key, value) {
 
 function closeProductEditor() {
   if (!productEditor) return;
+  cancelSKUDrag();
   flushProductDraft();
   productEditor = undefined;
   productForm.hidden = true;
@@ -1214,6 +1273,7 @@ for (const dialog of dialogs) {
 }
 
 byId("add-sku").addEventListener("click", () => {
+  cancelSKUDrag();
   const block = addSKU();
   if (!block) return;
   markProductDraftDirty();
@@ -1228,11 +1288,58 @@ skuTable.addEventListener("click", (event) => {
     return;
   }
   if (!event.target.closest("[data-remove-sku]") || skuTable.tBodies.length <= 1) return;
+  cancelSKUDrag();
   setProductImage(block.querySelector("[data-image-upload]"));
   block.remove();
   updateSKULabels();
   markProductDraftDirty();
   byId("add-sku").focus();
+});
+skuTable.addEventListener("pointerdown", (event) => {
+  const handle = event.target.closest(".sku-sort-handle");
+  if (!handle || skuDrag || !event.isPrimary || event.button !== 0) return;
+  skuDrag = { block: handle.closest(".sku-block"), handle, pointerId: event.pointerId, startY: event.clientY, frame: 0 };
+  skuTable.setPointerCapture(event.pointerId);
+});
+skuTable.addEventListener("pointermove", (event) => {
+  if (event.pointerId !== skuDrag?.pointerId) return;
+  skuDrag.x = event.clientX;
+  skuDrag.y = event.clientY;
+  if (skuDrag.frame || Math.abs(skuDrag.y - skuDrag.startY) < 5) return;
+  skuDrag.block.classList.add("sku-dragging");
+  updateSKUDrag();
+});
+skuTable.addEventListener("pointerup", (event) => {
+  if (event.pointerId !== skuDrag?.pointerId) return;
+  const { block, handle, frame } = skuDrag;
+  const anchor = frame ? skuDropAnchor(block, event.clientX, event.clientY) : undefined;
+  cancelSKUDrag();
+  if (anchor === undefined) return;
+  moveSKU(block, anchor);
+  handle.focus({ preventScroll: true });
+});
+for (const type of ["pointercancel", "lostpointercapture"]) {
+  skuTable.addEventListener(type, (event) => {
+    if (event.pointerId === skuDrag?.pointerId) cancelSKUDrag();
+  });
+}
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && skuDrag) {
+    event.preventDefault();
+    cancelSKUDrag();
+  }
+});
+skuTable.addEventListener("keydown", (event) => {
+  const handle = event.target.closest(".sku-sort-handle");
+  if (!handle || event.altKey || event.ctrlKey || event.metaKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+  event.preventDefault();
+  const block = handle.closest(".sku-block");
+  const up = event.key === "ArrowUp";
+  const neighbor = up ? block.previousElementSibling : block.nextElementSibling;
+  if (!neighbor?.classList.contains("sku-block")) return;
+  cancelSKUDrag();
+  moveSKU(block, up ? neighbor : neighbor.nextElementSibling);
+  handle.focus();
 });
 
 productForm.addEventListener("input", markProductDraftDirty);
@@ -1264,6 +1371,7 @@ for (const type of ["dragover", "drop"]) {
 function mutateProduct(mutation, success, selectForPricing = false) {
   const editor = productEditor;
   if (!editor || productMutation || editor.switching) return;
+  cancelSKUDrag();
   if (editor.conflict || editor.deleted || editor.draftKey === editor.backupKey) {
     message(byId("product-error"), "请在最新版本上保存或删除商品");
     return;
