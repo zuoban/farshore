@@ -6,6 +6,48 @@ import (
 	"testing"
 )
 
+func TestMigrateMarketFixedFee(t *testing.T) {
+	data, err := openStore(filepath.Join(t.TempDir(), "legacy.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { data.db.Close() })
+	if _, err := data.db.Exec(`
+		ALTER TABLE markets DROP COLUMN fixed_fee_pending;
+		INSERT INTO exchange_rates(currency, manual_rate, synced_rate, auto_sync) VALUES
+			('USD', 7, 8, 1), ('JPY', NULL, NULL, 1);
+		INSERT INTO markets(id, name, platform, currency, fee_percent, fixed_fee, margin, decimals) VALUES
+			(1, '01', '商店', 'USD', 0, 1.5, 0, 2),
+			(2, '02', '商店', 'JPY', 0, 100, 0, 0),
+			(3, '03', '商店', 'CNY', 0, 6, 0, 2);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := initializeStore(data.db); err != nil {
+		t.Fatal(err)
+	}
+	checkFees := func(fees [3]float64, pendingJPY bool) {
+		t.Helper()
+		profiles, err := data.markets(t.Context())
+		if err != nil || len(profiles) != len(fees) {
+			t.Fatalf("unexpected markets: %+v, %v", profiles, err)
+		}
+		for index, fee := range fees {
+			if profiles[index].FixedFee != fee || profiles[index].FixedFeePending != (index == 1 && pendingJPY) {
+				t.Fatalf("unexpected fixed fee for %s: %+v", profiles[index].Currency, profiles[index])
+			}
+		}
+	}
+	checkFees([3]float64{12, 0, 6}, true)
+	if err := data.recordRateSync(t.Context(), map[string]float64{"USD": 9, "JPY": 0.05}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := initializeStore(data.db); err != nil {
+		t.Fatal(err)
+	}
+	checkFees([3]float64{12, 5, 6}, false)
+}
+
 func TestMigrateProductFreight(t *testing.T) {
 	tests := []struct {
 		name        string

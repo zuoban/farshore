@@ -138,16 +138,17 @@ func (item *product) validate() error {
 }
 
 type market struct {
-	ID           int64    `json:"id"`
-	Name         string   `json:"name"`
-	Platform     string   `json:"platform"`
-	Currency     string   `json:"currency"`
-	ExchangeRate *float64 `json:"exchangeRate"`
-	FreightRate  *float64 `json:"freightRate"`
-	FeePercent   float64  `json:"feePercent"`
-	FixedFee     float64  `json:"fixedFee"`
-	Margin       float64  `json:"margin"`
-	Decimals     int      `json:"decimals"`
+	ID              int64    `json:"id"`
+	Name            string   `json:"name"`
+	Platform        string   `json:"platform"`
+	Currency        string   `json:"currency"`
+	ExchangeRate    *float64 `json:"exchangeRate"`
+	FreightRate     *float64 `json:"freightRate"`
+	FeePercent      float64  `json:"feePercent"`
+	FixedFee        float64  `json:"fixedFee"`
+	FixedFeePending bool     `json:"fixedFeePending,omitempty"`
+	Margin          float64  `json:"margin"`
+	Decimals        int      `json:"decimals"`
 }
 
 func (profile *market) validate() error {
@@ -161,7 +162,7 @@ func (profile *market) validatePricing(requireFreight bool) error {
 	if profile.Name == "" || profile.Platform == "" || !fits(profile.Name, 80) || !fits(profile.Platform, 80) {
 		return errors.New("请输入市场和平台名称（最多 80 字）")
 	}
-	if !currencyCode.MatchString(profile.Currency) || !between(profile.FixedFee, 0, 100000000) ||
+	if !currencyCode.MatchString(profile.Currency) || !between(profile.FixedFee, 0, 1e16) ||
 		profile.Decimals < 0 || profile.Decimals > 3 {
 		return errors.New("请检查币种、固定成本和金额小数位")
 	}
@@ -199,14 +200,14 @@ func cartonVolume(carton dimensions) *big.Rat {
 
 func calculateQuote(cost float64, unitsPerCarton int, volume *big.Rat, profile market) quote {
 	result := quote{Market: profile}
-	if profile.FreightRate == nil || profile.ExchangeRate == nil {
+	if profile.FreightRate == nil || profile.ExchangeRate == nil || profile.FixedFeePending {
 		return result
 	}
 	freight := new(big.Rat).Mul(volume, decimal(*profile.FreightRate))
 	freight.Quo(freight, big.NewRat(int64(unitsPerCarton), 1))
 	landed := new(big.Rat).Add(decimal(cost), freight)
+	landed.Add(landed, decimal(profile.FixedFee))
 	total := new(big.Rat).Quo(landed, decimal(*profile.ExchangeRate))
-	total.Add(total, decimal(profile.FixedFee))
 	hundred := big.NewRat(100, 1)
 	availablePercent := new(big.Rat).Sub(hundred, decimal(profile.FeePercent))
 	availablePercent.Sub(availablePercent, decimal(profile.Margin))

@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS markets (
 	freight_rate REAL CHECK (freight_rate BETWEEN 0 AND 100000000),
 	fee_percent REAL NOT NULL,
 	fixed_fee REAL NOT NULL,
+	fixed_fee_pending INTEGER NOT NULL DEFAULT 0,
 	margin REAL NOT NULL,
 	decimals INTEGER NOT NULL
 );`
@@ -128,16 +129,17 @@ func initializeStore(db *sql.DB) error {
 	if _, err := tx.Exec(schema); err != nil {
 		return err
 	}
-	var marketFreight, legacyMarketRate, legacyAutoRate, legacyProductFreight, productLogistics, legacySKUs, legacyCategory bool
+	var marketFreight, marketFixedFeeCNY, legacyMarketRate, legacyAutoRate, legacyProductFreight, productLogistics, legacySKUs, legacyCategory bool
 	if err := tx.QueryRow(`SELECT
 		EXISTS(SELECT 1 FROM pragma_table_info('markets') WHERE name = 'freight_rate'),
+		EXISTS(SELECT 1 FROM pragma_table_info('markets') WHERE name = 'fixed_fee_pending'),
 		EXISTS(SELECT 1 FROM pragma_table_info('markets') WHERE name = 'exchange_rate'),
 		EXISTS(SELECT 1 FROM pragma_table_info('markets') WHERE name = 'auto_exchange_rate'),
 		EXISTS(SELECT 1 FROM pragma_table_info('products') WHERE name = 'freight_rate'),
 		EXISTS(SELECT 1 FROM pragma_table_info('products') WHERE name = 'logistics'),
 		EXISTS(SELECT 1 FROM pragma_table_info('skus') WHERE name = 'variant'),
 		EXISTS(SELECT 1 FROM pragma_table_info('products') WHERE name = 'category')`).
-		Scan(&marketFreight, &legacyMarketRate, &legacyAutoRate, &legacyProductFreight, &productLogistics, &legacySKUs, &legacyCategory); err != nil {
+		Scan(&marketFreight, &marketFixedFeeCNY, &legacyMarketRate, &legacyAutoRate, &legacyProductFreight, &productLogistics, &legacySKUs, &legacyCategory); err != nil {
 		return err
 	}
 	if !marketFreight {
@@ -149,6 +151,15 @@ func initializeStore(db *sql.DB) error {
 		if err := migrateMarketRates(tx, legacyAutoRate); err != nil {
 			return err
 		}
+	}
+	if !legacyMarketRate && !marketFixedFeeCNY {
+		if _, err := tx.Exec(`ALTER TABLE markets ADD COLUMN fixed_fee_pending INTEGER NOT NULL DEFAULT 0;
+			UPDATE markets SET fixed_fee_pending=1 WHERE fixed_fee <> 0 AND currency <> 'CNY';`); err != nil {
+			return err
+		}
+	}
+	if err := convertPendingFixedFees(context.Background(), tx); err != nil {
+		return err
 	}
 	if legacyProductFreight {
 		if _, err := tx.Exec(`
@@ -220,8 +231,9 @@ func migrateMarketRates(tx *sql.Tx, legacyAutoRate bool) error {
 			WHERE id IN (SELECT MIN(id) FROM markets GROUP BY currency);
 		ALTER TABLE markets RENAME TO markets_before_exchange_rates;
 	` + marketSchema + `
-		INSERT INTO markets(id, name, platform, currency, freight_rate, fee_percent, fixed_fee, margin, decimals)
-			SELECT id, name, platform, currency, freight_rate, fee_percent, fixed_fee, margin, decimals
+		INSERT INTO markets(id, name, platform, currency, freight_rate, fee_percent, fixed_fee, fixed_fee_pending, margin, decimals)
+			SELECT id, name, platform, currency, freight_rate, fee_percent, fixed_fee,
+				fixed_fee <> 0 AND currency <> 'CNY', margin, decimals
 			FROM markets_before_exchange_rates;
 		UPDATE sqlite_sequence SET seq=MAX(seq, COALESCE(
 			(SELECT seq FROM sqlite_sequence WHERE name='markets_before_exchange_rates'), 0
@@ -570,7 +582,8 @@ func (data *store) markets(ctx context.Context) ([]market, error) {
 
 func readMarkets(ctx context.Context, db catalogQueries, id int64) ([]market, error) {
 	rows, err := db.QueryContext(ctx, `SELECT markets.id, name, platform, markets.currency, `+effectiveRateSQL+`,
-		freight_rate, fee_percent, fixed_fee, margin, decimals
+		freight_rate, fee_percent, CASE WHEN fixed_fee_pending=0 THEN fixed_fee ELSE 0 END,
+		fixed_fee_pending, margin, decimals
 		FROM markets JOIN exchange_rates ON markets.currency=exchange_rates.currency
 		WHERE (? = 0 OR markets.id = ?) ORDER BY name, platform, markets.id`, id, id)
 	if err != nil {
@@ -581,7 +594,7 @@ func readMarkets(ctx context.Context, db catalogQueries, id int64) ([]market, er
 	for rows.Next() {
 		var profile market
 		if err := rows.Scan(&profile.ID, &profile.Name, &profile.Platform, &profile.Currency, &profile.ExchangeRate,
-			&profile.FreightRate, &profile.FeePercent, &profile.FixedFee, &profile.Margin, &profile.Decimals); err != nil {
+			&profile.FreightRate, &profile.FeePercent, &profile.FixedFee, &profile.FixedFeePending, &profile.Margin, &profile.Decimals); err != nil {
 			return nil, err
 		}
 		profiles = append(profiles, profile)
@@ -604,8 +617,10 @@ func writeMarket(ctx context.Context, db catalogQueries, profile *market) error 
 	}
 	if profile.ID != 0 {
 		return changed(db.ExecContext(ctx, `UPDATE markets SET name=?, platform=?, currency=?,
-			freight_rate=?, fee_percent=?, fixed_fee=?, margin=?, decimals=? WHERE id=?`, profile.Name, profile.Platform,
-			profile.Currency, profile.FreightRate, profile.FeePercent, profile.FixedFee, profile.Margin, profile.Decimals, profile.ID))
+			freight_rate=?, fee_percent=?, fixed_fee=CASE WHEN ? THEN fixed_fee ELSE ? END,
+			fixed_fee_pending=?, margin=?, decimals=? WHERE id=?`, profile.Name, profile.Platform,
+			profile.Currency, profile.FreightRate, profile.FeePercent,
+			profile.FixedFeePending, profile.FixedFee, profile.FixedFeePending, profile.Margin, profile.Decimals, profile.ID))
 	}
 	result, err := db.ExecContext(ctx, `INSERT INTO markets(name, platform, currency, freight_rate, fee_percent, fixed_fee, margin, decimals)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, profile.Name, profile.Platform, profile.Currency,
@@ -618,6 +633,14 @@ func writeMarket(ctx context.Context, db catalogQueries, profile *market) error 
 }
 
 const effectiveRateSQL = `CASE WHEN auto_sync=1 THEN COALESCE(synced_rate, manual_rate) ELSE manual_rate END`
+
+// Pending fees retain their original market-currency amounts until a rate is available.
+func convertPendingFixedFees(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `UPDATE markets SET fixed_fee=fixed_fee*rate, fixed_fee_pending=0
+		FROM (SELECT currency, `+effectiveRateSQL+` AS rate FROM exchange_rates) AS rates
+		WHERE fixed_fee_pending=1 AND markets.currency=rates.currency AND rate > 0`)
+	return err
+}
 
 func (data *store) exchangeRates(ctx context.Context) ([]exchangeRate, error) {
 	return readExchangeRates(ctx, data.db, "")
@@ -642,14 +665,26 @@ func readExchangeRates(ctx context.Context, db catalogQueries, currency string) 
 }
 
 func (data *store) saveExchangeRate(ctx context.Context, rate *exchangeRate) error {
-	return writeExchangeRate(ctx, data.db, rate)
+	tx, err := data.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := writeExchangeRate(ctx, tx, rate); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
-func writeExchangeRate(ctx context.Context, db catalogQueries, rate *exchangeRate) error {
-	return db.QueryRowContext(ctx, `INSERT INTO exchange_rates(currency, manual_rate, auto_sync) VALUES (?, ?, ?)
+func writeExchangeRate(ctx context.Context, tx *sql.Tx, rate *exchangeRate) error {
+	err := tx.QueryRowContext(ctx, `INSERT INTO exchange_rates(currency, manual_rate, auto_sync) VALUES (?, ?, ?)
 		ON CONFLICT(currency) DO UPDATE SET manual_rate=excluded.manual_rate, auto_sync=excluded.auto_sync
 		RETURNING synced_rate, synced_at, attempted_at`, rate.Currency, rate.ManualRate, rate.AutoSync).
 		Scan(&rate.SyncedRate, &rate.SyncedAt, &rate.AttemptedAt)
+	if err != nil {
+		return err
+	}
+	return convertPendingFixedFees(ctx, tx)
 }
 
 func (data *store) recordRateSync(ctx context.Context, rates map[string]float64, attemptedAt int64) error {
@@ -667,6 +702,9 @@ func (data *store) recordRateSync(ctx context.Context, rates map[string]float64,
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE exchange_rates SET synced_rate=feed.value, synced_at=?
 		FROM json_each(?) AS feed WHERE currency=feed.key AND auto_sync=1`, attemptedAt, string(values)); err != nil {
+		return err
+	}
+	if err := convertPendingFixedFees(ctx, tx); err != nil {
 		return err
 	}
 	return tx.Commit()

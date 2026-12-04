@@ -188,6 +188,7 @@ function navigate(focusHeading = false) {
   }
   notice();
   render();
+  if (state.view === "markets") refreshPendingFixedFees();
   if (state.view === "rates") refreshRates();
   if (state.view === "mcp") updateMCP();
 }
@@ -360,7 +361,7 @@ function renderMarkets() {
     cell(row, profile.currency);
     cell(row, profile.freightRate === null ? "待配置" : numbers.format(profile.freightRate));
     cell(row, `${numbers.format(profile.feePercent)}%`);
-    cell(row, `${numbers.format(profile.fixedFee)} ${profile.currency}`);
+    cell(row, profile.fixedFeePending ? "待汇率换算" : `${numbers.format(profile.fixedFee)} CNY`);
     cell(row, `${numbers.format(profile.margin)}%`);
     const edit = button("编辑", "edit-market", profile.id);
     edit.setAttribute("aria-label", `编辑 ${profile.name} / ${profile.platform}`);
@@ -406,6 +407,19 @@ function renderRates() {
   }
   renderRows("rate-rows", rows);
   syncRates.disabled = state.syncingRates || !state.rates.some((rate) => rate.autoSync);
+}
+
+async function refreshPendingFixedFees() {
+  const previous = state.markets;
+  if (!previous.some((market) => market.fixedFeePending)) return;
+  try {
+    const markets = await request("/markets");
+    if (previous !== state.markets || workspace.hidden) return;
+    state.markets = markets;
+    if (state.view === "markets") renderMarkets();
+  } catch (error) {
+    if (previous === state.markets && state.view === "markets" && !workspace.hidden) notice(error.message, true);
+  }
 }
 
 async function refreshRates() {
@@ -660,6 +674,7 @@ function openMarket(profile) {
     ...state.rates.map((rate) => new Option(rate.currency, rate.currency)));
   fillForm(marketForm, profile || { decimals: 2, feePercent: 0, fixedFee: 0, margin: 0 },
     ["name", "platform", "currency", "freightRate", "feePercent", "fixedFee", "margin", "decimals"]);
+  if (profile?.fixedFeePending) marketForm.elements.fixedFee.value = "";
   marketDialog.showModal();
   marketDialog.querySelector(".dialog-body").scrollTop = 0;
 }
@@ -1053,6 +1068,7 @@ window.addEventListener("hashchange", () => {
 });
 window.setInterval(() => {
   if (workspace.hidden || document.hidden) return;
+  if (state.view === "markets") refreshPendingFixedFees();
   if (state.view === "rates") refreshRates();
   if (state.view === "pricing" && state.selectedProduct && state.selectedSKU) {
     loadQuotes(state.selectedProduct, state.selectedSKU, true);
