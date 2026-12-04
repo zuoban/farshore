@@ -11,6 +11,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"io/fs"
 	"log"
 	"mime/multipart"
 	"net/http"
@@ -21,26 +22,15 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func newRouter(data *store, gate *access, rates *exchangeRates, mcpToken string) (*gin.Engine, error) {
+func newRouter(data *store, gate *access, rates *exchangeRates, mcpToken string, devFiles fs.FS) (*gin.Engine, error) {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
 	if err := router.SetTrustedProxies(nil); err != nil {
 		return nil, err
 	}
 	router.Use(gin.Recovery(), requestHeaders)
-	for _, asset := range []struct{ route, file, mediaType string }{
-		{"/", "web/index.html", "text/html; charset=utf-8"},
-		{"/app.css", "web/app.css", "text/css; charset=utf-8"},
-		{"/app.js", "web/app.js", "text/javascript; charset=utf-8"},
-	} {
-		content, err := webFiles.ReadFile(asset.file)
-		if err != nil {
-			return nil, err
-		}
-		router.Match([]string{http.MethodGet, http.MethodHead}, asset.route, func(ctx *gin.Context) {
-			ctx.Header("Cache-Control", "no-cache")
-			ctx.Data(http.StatusOK, asset.mediaType, content)
-		})
+	if err := registerWebAssets(router, devFiles); err != nil {
+		return nil, err
 	}
 	api := router.Group("/api")
 	api.Use(func(ctx *gin.Context) {

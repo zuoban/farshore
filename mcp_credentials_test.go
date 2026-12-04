@@ -49,7 +49,7 @@ func TestMCPWebCredentials(t *testing.T) {
 	start := func(environment string) {
 		t.Helper()
 		gate := newAccess("web-code", false)
-		router, err = newRouter(data, gate, &exchangeRates{data: data}, environment)
+		router, err = newRouter(data, gate, &exchangeRates{data: data}, environment, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

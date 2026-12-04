@@ -27,7 +27,7 @@ func TestMCPManagement(t *testing.T) {
 		))}, nil
 	})}}
 	const token = "test-mcp-token"
-	router, err := newRouter(data, newAccess("web-code", false), rates, token)
+	router, err := newRouter(data, newAccess("web-code", false), rates, token, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

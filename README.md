@@ -7,7 +7,7 @@ Farshore 是一个单用户跨境商品工作台，使用 Go、Gin 和 SQLite。
 需要 Go 1.26 或更新版本。
 
 ```sh
-go run .
+make dev
 ```
 
 在浏览器打开 `http://127.0.0.1:8080`。构建单个可执行文件：
@@ -24,12 +24,19 @@ CGO_ENABLED=0 go build -o farshore .
 | `ACCESS_CODE` | 空 | 设置后须输入访问码，留空即可直接使用 |
 | `MCP_TOKEN` | 空 | 设置后使用该 Bearer Token，优先于网页生成的 token |
 | `COOKIE_SECURE` | 空 | 经 HTTPS 反向代理访问时设为 `true`，并保留原始 `Host` |
+| `DEV_MODE` | 空 | 设为 `true` 启用本地前端热更新 |
 
 ```sh
 ACCESS_CODE='替换为你自己的访问码' ./farshore
 ```
 
 登录有效期为 12 小时，重启应用后需要重新登录。停止应用后可复制 `DB_PATH` 对应的数据库文件进行备份，图片也包含在其中。
+
+## 前端开发
+
+在仓库根目录运行 `make dev`，命令会自动设置 `DEV_MODE=true`。
+保存 `web/app.css` 后样式会原地更新，保留页面和表单状态。保存 `web/index.html` 或 `web/app.js` 后，浏览器会自动刷新页面。修改 Go 代码后需要重启服务。
+默认启动和 Docker 部署使用二进制内嵌的前端文件。
 
 ## 通过 MCP 管理 Farshore
 

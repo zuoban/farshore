@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"errors"
+	"io/fs"
 	"log"
 	"net/http"
 	"os"
@@ -36,8 +37,12 @@ func run() error {
 	}
 	defer data.db.Close()
 
+	var devFiles fs.FS
+	if os.Getenv("DEV_MODE") == "true" {
+		devFiles = os.DirFS("web")
+	}
 	rates := &exchangeRates{data: data, client: &http.Client{Timeout: 5 * time.Second}}
-	handler, err := newRouter(data, newAccess(os.Getenv("ACCESS_CODE"), os.Getenv("COOKIE_SECURE") == "true"), rates, os.Getenv("MCP_TOKEN"))
+	handler, err := newRouter(data, newAccess(os.Getenv("ACCESS_CODE"), os.Getenv("COOKIE_SECURE") == "true"), rates, os.Getenv("MCP_TOKEN"), devFiles)
 	if err != nil {
 		return err
 	}

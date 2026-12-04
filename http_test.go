@@ -13,12 +13,89 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 type exchangeTransport func(*http.Request) (*http.Response, error)
 
 func (transport exchangeTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	return transport(request)
+}
+
+func TestWebAssetReload(t *testing.T) {
+	files := fstest.MapFS{
+		"index.html": {Data: []byte("<html><head></head><body>Before</body></html>")},
+		"app.css":    {Data: []byte("body { color: red; }")},
+		"app.js":     {Data: []byte("window.ready = true;")},
+	}
+	data, err := openStore(filepath.Join(t.TempDir(), "web.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer data.db.Close()
+
+	gate := newAccess("", false)
+	rates := &exchangeRates{data: data}
+	standard, err := newRouter(data, gate, rates, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev, err := newRouter(data, gate, rates, "", files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(handler http.Handler, path string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != status {
+			t.Fatalf("%s: got status %d, want %d", path, response.Code, status)
+		}
+		return response
+	}
+	version := func() webVersion {
+		t.Helper()
+		response := get(dev, "/_dev/version", http.StatusOK)
+		var current webVersion
+		if err := json.Unmarshal(response.Body.Bytes(), &current); err != nil {
+			t.Fatal(err)
+		}
+		return current
+	}
+	get(standard, "/_dev/version", http.StatusNotFound)
+	get(standard, "/_dev/reload.js", http.StatusNotFound)
+	if page := get(standard, "/", http.StatusOK); strings.Contains(page.Body.String(), "/_dev/") {
+		t.Fatal("embedded page includes a development route")
+	}
+	get(dev, "/_dev/reload.js", http.StatusOK)
+	initial := version()
+	page := get(dev, "/", http.StatusOK)
+	if !strings.Contains(page.Body.String(), "/_dev/reload.js") ||
+		!strings.Contains(page.Body.String(), `data-page="`+initial.Page+`"`) ||
+		!strings.Contains(page.Body.String(), `data-css="`+initial.CSS+`"`) {
+		t.Fatal("development page is missing its initial reload versions")
+	}
+	files["app.css"].Data = []byte("body { color: tan; }")
+	styled := version()
+	if styled.Page != initial.Page || styled.CSS == initial.CSS {
+		t.Fatal("CSS edits should only change the stylesheet version")
+	}
+	if style := get(dev, "/app.css", http.StatusOK); !bytes.Equal(style.Body.Bytes(), files["app.css"].Data) ||
+		style.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("development stylesheet should serve current file contents without caching")
+	}
+	files["app.js"].Data = []byte("window.ready = false;")
+	scripted := version()
+	if scripted.Page == styled.Page || scripted.CSS != styled.CSS {
+		t.Fatal("JavaScript edits should only change the page version")
+	}
+	if script := get(dev, "/app.js", http.StatusOK); !bytes.Equal(script.Body.Bytes(), files["app.js"].Data) {
+		t.Fatal("development script should serve current file contents")
+	}
+	files["index.html"].Data = []byte("<html><head></head><body>After</body></html>")
+	if version().Page == scripted.Page || !strings.Contains(get(dev, "/", http.StatusOK).Body.String(), "After") {
+		t.Fatal("HTML edits should update the page version and served document")
+	}
 }
 
 func TestCatalogAccessAndPersistence(t *testing.T) {
@@ -40,7 +117,7 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 		))}, nil
 	})}
 	rates := &exchangeRates{client: client, data: data}
-	router, err := newRouter(data, newAccess("test-code", false), rates, "")
+	router, err := newRouter(data, newAccess("test-code", false), rates, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +332,7 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	router, err = newRouter(data, newAccess("", false), &exchangeRates{client: client, data: data}, "")
+	router, err = newRouter(data, newAccess("", false), &exchangeRates{client: client, data: data}, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
