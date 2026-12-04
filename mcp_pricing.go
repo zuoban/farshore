@@ -35,7 +35,7 @@ func registerPricingTools(server *mcp.Server, data *store, rates *exchangeRates)
 	addMCPTool(server, "list_exchange_rates", "List manual and last synchronized exchange rates and timestamps by currency.", true, listMCPItems(data.exchangeRates))
 	addMCPTool(server, "save_exchange_rate", "Create a currency rate or update its manual fallback and automatic sync settings.", false, data.saveMCPExchangeRate)
 	addMCPTool(server, "sync_exchange_rates", "Fetch the latest public rates for all currencies with automatic sync enabled.", false, rates.syncMCPExchangeRates)
-	addMCPTool(server, "quote_sku", "Calculate suggested selling prices and expected profits for a SKU across configured markets.", true, data.quoteMCPSKU)
+	addMCPTool(server, "quote_sku", "Calculate prices and profits across configured markets. Each quote includes the exchange-rate source, last successful sync in Unix milliseconds, and whether the rate is stale.", true, data.quoteMCPSKU)
 }
 
 func (data *store) saveMCPMarket(ctx context.Context, input marketChanges) (market, error) {

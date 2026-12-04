@@ -53,7 +53,8 @@ CREATE TABLE IF NOT EXISTS products (
 	category_id INTEGER REFERENCES categories(id),
 	description TEXT NOT NULL,
 	logistics TEXT NOT NULL DEFAULT '{}',
-	updated_at INTEGER NOT NULL
+	updated_at INTEGER NOT NULL,
+	revision INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS images (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -85,13 +86,17 @@ var errMissingExchangeRate = errors.New("请先在「汇率」页面添加该币
 var errMissingCategory = errors.New("分类不存在，请在「商品分类」中确认后重试")
 var errDuplicateCategory = errors.New("该分类名称已存在")
 var errCategoryInUse = errors.New("请先为关联商品更换或清除分类，再删除此分类")
+var errProductConflict = errors.New("服务器上的商品已更新，请检查最新版本")
 
 type upload struct {
 	mediaType string
 	content   []byte
 }
 
-type store struct{ db *sql.DB }
+type store struct {
+	db              *sql.DB
+	quoteRateMaxAge time.Duration
+}
 
 func openStore(path string) (*store, error) {
 	absolute, err := filepath.Abs(path)
@@ -118,7 +123,7 @@ func openStore(path string) (*store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &store{db}, nil
+	return &store{db: db, quoteRateMaxAge: defaultQuoteRateMaxAge}, nil
 }
 
 func initializeStore(db *sql.DB) error {
@@ -130,7 +135,7 @@ func initializeStore(db *sql.DB) error {
 	if _, err := tx.Exec(schema); err != nil {
 		return err
 	}
-	var marketFreight, marketDiscount, marketFixedFeeCNY, legacyMarketRate, legacyAutoRate, legacyProductFreight, productLogistics, legacySKUs, legacyCategory bool
+	var marketFreight, marketDiscount, marketFixedFeeCNY, legacyMarketRate, legacyAutoRate, legacyProductFreight, productLogistics, legacySKUs, legacyCategory, productRevision bool
 	if err := tx.QueryRow(`SELECT
 		EXISTS(SELECT 1 FROM pragma_table_info('markets') WHERE name = 'freight_rate'),
 		EXISTS(SELECT 1 FROM pragma_table_info('markets') WHERE name = 'discount_percent'),
@@ -140,8 +145,9 @@ func initializeStore(db *sql.DB) error {
 		EXISTS(SELECT 1 FROM pragma_table_info('products') WHERE name = 'freight_rate'),
 		EXISTS(SELECT 1 FROM pragma_table_info('products') WHERE name = 'logistics'),
 		EXISTS(SELECT 1 FROM pragma_table_info('skus') WHERE name = 'variant'),
-		EXISTS(SELECT 1 FROM pragma_table_info('products') WHERE name = 'category')`).
-		Scan(&marketFreight, &marketDiscount, &marketFixedFeeCNY, &legacyMarketRate, &legacyAutoRate, &legacyProductFreight, &productLogistics, &legacySKUs, &legacyCategory); err != nil {
+		EXISTS(SELECT 1 FROM pragma_table_info('products') WHERE name = 'category'),
+		EXISTS(SELECT 1 FROM pragma_table_info('products') WHERE name = 'revision')`).
+		Scan(&marketFreight, &marketDiscount, &marketFixedFeeCNY, &legacyMarketRate, &legacyAutoRate, &legacyProductFreight, &productLogistics, &legacySKUs, &legacyCategory, &productRevision); err != nil {
 		return err
 	}
 	if !marketFreight {
@@ -205,8 +211,14 @@ func initializeStore(db *sql.DB) error {
 			return err
 		}
 	}
+	if !productRevision {
+		if _, err := tx.Exec(`ALTER TABLE products ADD COLUMN revision INTEGER NOT NULL DEFAULT 1`); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.Exec(`
 		CREATE INDEX IF NOT EXISTS products_by_category ON products(category_id);
+		CREATE INDEX IF NOT EXISTS products_by_updated ON products(updated_at DESC, id DESC);
 		WITH ranked_gallery AS (
 			SELECT id, ROW_NUMBER() OVER (PARTITION BY product_id ORDER BY position, id) AS image_rank
 			FROM images WHERE position >= 0
@@ -326,6 +338,45 @@ func (data *store) products(ctx context.Context, id int64) ([]product, error) {
 	return items, tx.Commit()
 }
 
+type skuListItem struct {
+	Code string `json:"code"`
+	Name string `json:"name"`
+}
+
+type productListItem struct {
+	ID         int64         `json:"id"`
+	Name       string        `json:"name"`
+	CategoryID int64         `json:"categoryId"`
+	Category   string        `json:"category"`
+	UpdatedAt  int64         `json:"updatedAt"`
+	CoverID    int64         `json:"coverId"`
+	SKUs       []skuListItem `json:"skus"`
+}
+
+func (data *store) productList(ctx context.Context) ([]productListItem, error) {
+	rows, err := data.db.QueryContext(ctx, `SELECT p.id, p.name, COALESCE(p.category_id, 0), COALESCE(c.name, ''), p.updated_at,
+		COALESCE((SELECT id FROM images WHERE product_id=p.id AND position >= 0), 0),
+		(SELECT json_group_array(json_object('code', code, 'name', name) ORDER BY position) FROM skus WHERE product_id=p.id)
+		FROM products p LEFT JOIN categories c ON c.id=p.category_id ORDER BY p.updated_at DESC, p.id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]productListItem, 0)
+	for rows.Next() {
+		var item productListItem
+		var encoded string
+		if err := rows.Scan(&item.ID, &item.Name, &item.CategoryID, &item.Category, &item.UpdatedAt, &item.CoverID, &encoded); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(encoded), &item.SKUs); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
 type skuQuotes struct {
 	CartonCBM      float64 `json:"cartonCbm"`
 	UnitsPerCarton int     `json:"unitsPerCarton"`
@@ -334,42 +385,66 @@ type skuQuotes struct {
 }
 
 func (data *store) quotesForSKU(ctx context.Context, id int64, code string) (skuQuotes, error) {
-	items, err := data.products(ctx, id)
+	item, profiles, err := data.quoteInputs(ctx, id)
 	if err != nil {
 		return skuQuotes{}, err
 	}
-	if len(items) == 0 {
-		return skuQuotes{}, sql.ErrNoRows
-	}
-	item := items[0]
+	now := time.Now()
 	for _, entry := range item.SKUs {
-		if entry.Code != code {
-			continue
+		if entry.Code == code {
+			return data.quoteSKU(item, entry, profiles, now), nil
 		}
-		profiles, err := data.markets(ctx)
-		if err != nil {
-			return skuQuotes{}, err
-		}
-		logistics := entry.Overrides.apply(item.Logistics)
-		volume := cartonVolume(logistics.Carton)
-		quotes := make([]quote, 0, len(profiles))
-		for _, profile := range profiles {
-			quotes = append(quotes, calculateQuote(entry.Cost, logistics.UnitsPerCarton, volume, profile))
-		}
-		return skuQuotes{floatValue(volume), logistics.UnitsPerCarton, entry.Cost, quotes}, nil
 	}
 	return skuQuotes{}, sql.ErrNoRows
+}
+
+func (data *store) quoteInputs(ctx context.Context, id int64) (product, []market, error) {
+	tx, err := data.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return product{}, nil, err
+	}
+	defer tx.Rollback()
+	items, err := readProducts(ctx, tx, id)
+	if err != nil {
+		return product{}, nil, err
+	}
+	if len(items) == 0 {
+		return product{}, nil, sql.ErrNoRows
+	}
+	profiles, err := readMarkets(ctx, tx, 0)
+	if err != nil {
+		return product{}, nil, err
+	}
+	return items[0], profiles, tx.Commit()
+}
+
+func (data *store) quoteSKU(item product, entry sku, profiles []market, now time.Time) skuQuotes {
+	logistics := entry.Overrides.apply(item.Logistics)
+	volume := cartonVolume(logistics.Carton)
+	quotes := make([]quote, 0, len(profiles))
+	for _, profile := range profiles {
+		result := calculateQuote(entry.Cost, logistics.UnitsPerCarton, volume, profile)
+		result.RateInfo = profile.rate.quoteInfo(profile.ExchangeRate, now, data.quoteRateMaxAge)
+		quotes = append(quotes, result)
+	}
+	return skuQuotes{floatValue(volume), logistics.UnitsPerCarton, entry.Cost, quotes}
 }
 
 func readProducts(ctx context.Context, tx *sql.Tx, id int64) ([]product, error) {
 	items := make([]product, 0)
 	positions := make(map[int64]int)
+	productFilter, skuFilter, imageFilter := "", "", "WHERE position >= 0"
+	var args []any
+	if id != 0 {
+		productFilter, skuFilter, imageFilter = "WHERE products.id = ?", "WHERE product_id = ?", "WHERE product_id = ? AND position >= 0"
+		args = []any{id}
+	}
 	if err := eachRow(ctx, tx, `SELECT products.id, products.name, COALESCE(category_id, 0), COALESCE(categories.name, ''),
-		description, logistics, updated_at FROM products LEFT JOIN categories ON categories.id=category_id
-		WHERE (? = 0 OR products.id = ?) ORDER BY updated_at DESC, products.id DESC`, id, func(rows *sql.Rows) error {
+		description, logistics, updated_at, revision FROM products LEFT JOIN categories ON categories.id=category_id `+
+		productFilter+` ORDER BY updated_at DESC, products.id DESC`, args, func(rows *sql.Rows) error {
 		item := product{SKUs: []sku{}, Images: []int64{}}
 		var encoded string
-		if err := rows.Scan(&item.ID, &item.Name, &item.CategoryID, &item.Category, &item.Description, &encoded, &item.UpdatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.Name, &item.CategoryID, &item.Category, &item.Description, &encoded, &item.UpdatedAt, &item.Revision); err != nil {
 			return err
 		}
 		if err := json.Unmarshal([]byte(encoded), &item.Logistics); err != nil {
@@ -382,7 +457,7 @@ func readProducts(ctx context.Context, tx *sql.Tx, id int64) ([]product, error) 
 		return nil, err
 	}
 	if err := eachRow(ctx, tx, `SELECT product_id, code, name, cost, notes, COALESCE(image_id, 0), overrides
-		FROM skus WHERE (? = 0 OR product_id = ?) ORDER BY product_id, position`, id, func(rows *sql.Rows) error {
+		FROM skus `+skuFilter+` ORDER BY product_id, position`, args, func(rows *sql.Rows) error {
 		var productID int64
 		var entry sku
 		var encoded string
@@ -398,8 +473,7 @@ func readProducts(ctx context.Context, tx *sql.Tx, id int64) ([]product, error) 
 	}); err != nil {
 		return nil, err
 	}
-	if err := eachRow(ctx, tx, `SELECT product_id, id FROM images
-		WHERE (? = 0 OR product_id = ?) AND position >= 0 ORDER BY product_id, position`, id, func(rows *sql.Rows) error {
+	if err := eachRow(ctx, tx, `SELECT product_id, id FROM images `+imageFilter+` ORDER BY product_id, position`, args, func(rows *sql.Rows) error {
 		var productID, imageID int64
 		if err := rows.Scan(&productID, &imageID); err != nil {
 			return err
@@ -413,8 +487,8 @@ func readProducts(ctx context.Context, tx *sql.Tx, id int64) ([]product, error) 
 	return items, nil
 }
 
-func eachRow(ctx context.Context, tx *sql.Tx, query string, id int64, scan func(*sql.Rows) error) error {
-	rows, err := tx.QueryContext(ctx, query, id, id)
+func eachRow(ctx context.Context, tx *sql.Tx, query string, args []any, scan func(*sql.Rows) error) error {
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}
@@ -459,19 +533,17 @@ func writeProduct(ctx context.Context, tx *sql.Tx, item *product, cover *upload,
 	}
 	item.UpdatedAt = time.Now().UnixMilli()
 	if item.ID == 0 {
-		result, err := tx.ExecContext(ctx, `INSERT INTO products(name, category_id, description, logistics, updated_at)
-			VALUES (?, NULLIF(?, 0), ?, ?, ?)`, item.Name, item.CategoryID, item.Description, string(defaults), item.UpdatedAt)
-		if err != nil {
-			return err
-		}
-		item.ID, err = result.LastInsertId()
-		if err != nil {
+		if err := tx.QueryRowContext(ctx, `INSERT INTO products(name, category_id, description, logistics, updated_at)
+			VALUES (?, NULLIF(?, 0), ?, ?, ?) RETURNING id, revision`, item.Name, item.CategoryID, item.Description, string(defaults), item.UpdatedAt).
+			Scan(&item.ID, &item.Revision); err != nil {
 			return err
 		}
 	} else {
-		if err := changed(tx.ExecContext(ctx, `UPDATE products SET name=?, category_id=NULLIF(?, 0), description=?, logistics=?, updated_at=? WHERE id=?`,
-			item.Name, item.CategoryID, item.Description, string(defaults), item.UpdatedAt, item.ID)); err != nil {
-			return err
+		err := tx.QueryRowContext(ctx, `UPDATE products SET name=?, category_id=NULLIF(?, 0), description=?, logistics=?,
+			updated_at=?, revision=revision+1 WHERE id=? AND revision=? RETURNING revision`,
+			item.Name, item.CategoryID, item.Description, string(defaults), item.UpdatedAt, item.ID, item.Revision).Scan(&item.Revision)
+		if err != nil {
+			return productWriteError(ctx, tx, item.ID, err)
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM skus WHERE product_id=?`, item.ID); err != nil {
 			return err
@@ -518,6 +590,29 @@ func writeProduct(ctx context.Context, tx *sql.Tx, item *product, cover *upload,
 		return err
 	}
 	return nil
+}
+
+func (data *store) removeProduct(ctx context.Context, id, revision int64) error {
+	tx, err := data.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := changed(tx.ExecContext(ctx, `DELETE FROM products WHERE id=? AND revision=?`, id, revision)); err != nil {
+		return productWriteError(ctx, tx, id, err)
+	}
+	return tx.Commit()
+}
+
+func productWriteError(ctx context.Context, tx *sql.Tx, id int64, err error) error {
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	var exists int
+	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM products WHERE id=?`, id).Scan(&exists); err != nil {
+		return err
+	}
+	return errProductConflict
 }
 
 func retainImage(ctx context.Context, tx *sql.Tx, productID, imageID int64, position int) error {
@@ -590,7 +685,7 @@ func (data *store) markets(ctx context.Context) ([]market, error) {
 func readMarkets(ctx context.Context, db catalogQueries, id int64) ([]market, error) {
 	rows, err := db.QueryContext(ctx, `SELECT markets.id, name, platform, markets.currency, `+effectiveRateSQL+`,
 		freight_rate, fee_percent, discount_percent, CASE WHEN fixed_fee_pending=0 THEN fixed_fee ELSE 0 END,
-		fixed_fee_pending, margin, decimals
+		fixed_fee_pending, margin, decimals, auto_sync, synced_rate, synced_at, attempted_at
 		FROM markets JOIN exchange_rates ON markets.currency=exchange_rates.currency
 		WHERE (? = 0 OR markets.id = ?) ORDER BY name, platform, markets.id`, id, id)
 	if err != nil {
@@ -601,9 +696,11 @@ func readMarkets(ctx context.Context, db catalogQueries, id int64) ([]market, er
 	for rows.Next() {
 		var profile market
 		if err := rows.Scan(&profile.ID, &profile.Name, &profile.Platform, &profile.Currency, &profile.ExchangeRate,
-			&profile.FreightRate, &profile.FeePercent, &profile.DiscountPercent, &profile.FixedFee, &profile.FixedFeePending, &profile.Margin, &profile.Decimals); err != nil {
+			&profile.FreightRate, &profile.FeePercent, &profile.DiscountPercent, &profile.FixedFee, &profile.FixedFeePending,
+			&profile.Margin, &profile.Decimals, &profile.rate.AutoSync, &profile.rate.SyncedRate, &profile.rate.SyncedAt, &profile.rate.AttemptedAt); err != nil {
 			return nil, err
 		}
+		profile.rate.Currency = profile.Currency
 		profiles = append(profiles, profile)
 	}
 	return profiles, rows.Err()

@@ -22,11 +22,18 @@ const skuTable = byId("sku-table");
 const coverUpload = byId("cover-upload");
 const quoteProduct = byId("quote-product");
 const quoteSKU = byId("quote-sku");
+const quoteExport = byId("quote-export");
+const maxProductImageBytes = 48 * 1024 * 1024;
+const uploadUnits = 1024 * 1024;
+const productsPerPage = 50;
+const quoteRateSources = {
+  fixed: "固定汇率", manual: "手填汇率", manual_fallback: "手填备用", coinbase: "Coinbase", unavailable: "缺少汇率",
+};
 const views = new Set(["products", "product-editor", "categories", "pricing", "markets", "rates", "mcp"]);
 const mcpState = { source: "", token: "", busy: false, failed: false, sequence: 0 };
 const state = {
   products: [], categories: [], markets: [], rates: [], view: "products",
-  categoryId: 0, marketId: 0, rateRequest: 0, syncingRates: false,
+  categoryId: 0, marketId: 0, rateRequest: 0, syncingRates: false, productRequest: 0, productPage: 0,
   productImages: new Map(), selectedProduct: 0, selectedSKU: "", quoteRequest: 0,
 };
 const numbers = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 8 });
@@ -119,7 +126,7 @@ async function request(path, options = {}) {
   if (response.status === 401 && path !== "/session") await showLogin();
   if (response.status === 204) return null;
   const payload = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(payload?.error || `请求失败（${response.status}）`);
+  if (!response.ok) throw Object.assign(new Error(payload?.error || `请求失败（${response.status}）`), { status: response.status });
   return payload;
 }
 
@@ -130,10 +137,12 @@ async function showLogin() {
   await Promise.all(dialogs.map((dialog) => closeDialog(dialog)));
   state.quoteRequest++;
   state.rateRequest++;
+  state.productRequest++;
   Object.assign(mcpState, { source: "", token: "", busy: false, failed: false, sequence: mcpState.sequence + 1 });
   byId("mcp-token").type = "password";
   renderMCP();
   state.products = [];
+  state.productPage = 0;
   state.categories = [];
   state.markets = [];
   state.rates = [];
@@ -165,7 +174,7 @@ async function start() {
     return;
   }
   const [products, categories, markets, rates] = await Promise.all([
-    request("/products"), request("/categories"), request("/markets"), request("/exchange-rates"),
+    request("/products?summary=1"), request("/categories"), request("/markets"), request("/exchange-rates"),
   ]);
   state.products = products;
   state.categories = categories.sort(categorySort);
@@ -197,9 +206,23 @@ function navigate(focusHeading = false) {
     window.scrollTo(0, 0);
   }
   render();
+  if (focusHeading && (state.view === "products" || state.view === "pricing")) refreshProducts();
   if (state.view === "markets") refreshPendingFixedFees();
   if (state.view === "rates") refreshRates();
   if (state.view === "mcp") updateMCP();
+}
+
+async function refreshProducts() {
+  await productMutation;
+  const sequence = ++state.productRequest;
+  try {
+    const products = await request("/products?summary=1");
+    if (sequence !== state.productRequest || workspace.hidden || JSON.stringify(products) === JSON.stringify(state.products)) return;
+    state.products = products;
+    if (state.view === "products" || state.view === "pricing") render();
+  } catch (error) {
+    if (sequence === state.productRequest && !workspace.hidden) notice(error.message, true);
+  }
 }
 
 function render() {
@@ -300,13 +323,16 @@ function renderProducts() {
   byId("metric-skus").textContent = numbers.format(state.products.reduce((count, item) => count + item.skus.length, 0));
   byId("metric-markets").textContent = numbers.format(state.markets.length);
   byId("product-count").textContent = `${numbers.format(items.length)} 项`;
+  const pages = Math.ceil(items.length / productsPerPage);
+  state.productPage = Math.max(0, Math.min(state.productPage, pages - 1));
+  const first = state.productPage * productsPerPage;
   const rows = document.createDocumentFragment();
-  for (const item of items) {
+  for (const item of items.slice(first, first + productsPerPage)) {
     const row = node("tr");
     const name = node("div", undefined, "product-name");
-    if (item.images.length) {
+    if (item.coverId) {
       const cover = node("img", undefined, "thumbnail");
-      cover.src = `/api/images/${item.images[0]}`;
+      cover.src = `/api/images/${item.coverId}`;
       cover.alt = "";
       cover.loading = "lazy";
       name.append(cover);
@@ -333,6 +359,10 @@ function renderProducts() {
   }
   renderRows("product-rows", rows);
   byId("product-table").hidden = !items.length;
+  byId("product-pages").hidden = pages <= 1;
+  byId("product-page-label").textContent = `${state.productPage + 1} / ${pages}`;
+  byId("previous-products").disabled = state.productPage === 0;
+  byId("next-products").disabled = state.productPage >= pages - 1;
   const empty = byId("products-empty");
   empty.hidden = Boolean(items.length);
   empty.classList.toggle("is-searching", Boolean(search));
@@ -457,6 +487,12 @@ function renderPricing() {
   }
   state.selectedProduct = item.id;
   const entry = item.skus.find((candidate) => candidate.code === state.selectedSKU) || item.skus[0];
+  if (!entry) {
+    state.quoteRequest++;
+    byId("quote-results").hidden = true;
+    message(byId("quote-status"), "该商品没有可报价的 SKU");
+    return;
+  }
   state.selectedSKU = entry.code;
   quoteProduct.replaceChildren(...state.products.map((product) => new Option(product.name, product.id)));
   quoteProduct.value = item.id;
@@ -485,10 +521,18 @@ async function loadQuotes(id, code, refresh = false) {
     byId("quote-purchase").textContent = numbers.format(purchaseCost);
     const rows = document.createDocumentFragment();
     for (const quote of quotes) {
-      const { market, amounts } = quote;
+      const { market, amounts, rateInfo } = quote;
       const row = node("tr");
       const labels = [node("strong", market.name), node("span", market.platform, "muted")];
-      if (market.exchangeRate !== null) labels.push(node("span", `1 ${market.currency} = ${numbers.format(market.exchangeRate)} CNY`, "muted"));
+      if (market.exchangeRate !== null) {
+        labels.push(node("span", `1 ${market.currency} = ${numbers.format(market.exchangeRate)} CNY · ${quoteRateSources[rateInfo.source]}`, "muted"));
+      }
+      if (rateInfo.source === "coinbase" && rateInfo.syncedAt) {
+        const time = node("time", `最近成功同步 ${rateDates.format(rateInfo.syncedAt)}`, "muted");
+        time.dateTime = new Date(rateInfo.syncedAt).toISOString();
+        labels.push(time);
+      }
+      if (rateInfo.stale) labels.push(node("span", "汇率已过期", "quote-rate-warning"));
       rowHeading(row, ...labels);
       if (amounts) {
         const money = (value) => `${moneyFormats[market.decimals].format(value)} ${market.currency}`;
@@ -515,10 +559,13 @@ async function loadQuotes(id, code, refresh = false) {
           link.append(icon("arrow"));
           actions.append(link);
         }
+        if (market.fixedFeePending) actions.append(node("span", "固定成本待汇率折算", "muted"));
       }
       rows.append(row);
     }
     renderRows("quote-rows", rows);
+    quoteExport.href = `/api/products/${id}/quotes.csv`;
+    quoteExport.hidden = !quotes.length;
     byId("no-profiles").hidden = Boolean(quotes.length);
     byId("quote-table").hidden = !quotes.length;
     results.hidden = false;
@@ -639,6 +686,7 @@ function setProductImage(upload, image = null) {
   if (previous?.file) URL.revokeObjectURL(previous.url);
   if (image) state.productImages.set(upload, image);
   else state.productImages.delete(upload);
+  byId("product-upload-size").textContent = `本次新图片 ${uploadSizeFormat.format(productImageBytes() / uploadUnits)} / 48 MiB`;
 
   const label = upload.dataset.imageUpload;
   const tile = upload.querySelector(".image-upload-tile");
@@ -705,7 +753,9 @@ function mountImageUpload(upload) {
 function selectProductImage(upload, files) {
   if (productForm.dataset.busy) return;
   const [file] = files;
-  const error = files.length === 1 ? imageError(file) :
+  const error = files.length === 1 ? imageError(file) || (
+    productImageBytes(upload) + file.size > maxProductImageBytes ? "本次新图片总量最多 48 MiB，请先移除其他图片" : ""
+  ) :
     files.length ? "每次只能添加一张图片" : "请拖入一张图片文件";
   if (error) {
     message(upload.querySelector("[data-image-error]"), error);
@@ -713,6 +763,16 @@ function selectProductImage(upload, files) {
   }
   setProductImage(upload, { file, url: URL.createObjectURL(file) });
   markProductDraftDirty();
+}
+
+const uploadSizeFormat = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
+
+function productImageBytes(except) {
+  let bytes = 0;
+  for (const [upload, image] of state.productImages) {
+    if (upload !== except) bytes += image.file?.size ?? 0;
+  }
+  return bytes;
 }
 
 function prepareMarket(profile) {
@@ -778,6 +838,7 @@ function readLogistics(container) {
 }
 
 function productPayload() {
+  if (productImageBytes() > maxProductImageBytes) throw new Error("本次新图片总量最多 48 MiB，请移除部分图片");
   const fields = productForm.elements;
   const payload = new FormData();
   const cover = state.productImages.get(coverUpload);
@@ -797,7 +858,7 @@ function productPayload() {
   });
   payload.append("product", JSON.stringify({
     name: fields.name.value, categoryId: Number(fields.categoryId.value), description: fields.description.value,
-    logistics: readLogistics(byId("spu-logistics")), skus,
+    logistics: readLogistics(byId("spu-logistics")), skus, revision: productEditor.revision,
     images: cover?.id ? [cover.id] : [],
   }));
   if (cover?.file) payload.append("images", cover.file);
@@ -872,6 +933,7 @@ function restoreDraftImage(upload, image) {
 
 function readProductDraft() {
   return {
+    revision: productEditor.revision,
     fields: readDraftFields(productForm, "[name]"),
     cover: readDraftImage(coverUpload),
     logistics: readDraftFields(byId("spu-logistics"), "[data-logistics]"),
@@ -884,7 +946,8 @@ function readProductDraft() {
 
 async function openProductEditor(hash, id, fromPricing) {
   const returnHref = fromPricing ? "#pricing" : "#products";
-  const editor = { hash, id, returnHref, key: `product-dialog:${id || "new"}`, timer: null };
+  const key = `product-dialog:${id || "new"}`;
+  const editor = { hash, id, returnHref, key, draftKey: key, backupKey: `${key}:conflict`, timer: null };
   productEditor = editor;
   const back = byId("product-back");
   back.href = byId("product-cancel").href = returnHref;
@@ -896,19 +959,48 @@ async function openProductEditor(hash, id, fromPricing) {
   productForm.hidden = true;
 
   await productMutation;
-  const draft = unsavedDrafts.has(editor.key) ? unsavedDrafts.get(editor.key) :
-    await draftRequest("get", editor.key).catch(() => undefined);
-  if (editor !== productEditor) return;
-  const item = state.products.find((product) => product.id === id);
-  if (id && !item) {
+  try {
+    const [item, categories, draft, backup] = await Promise.all([
+      id ? request(`/products/${id}`).catch((error) => { if (error.status !== 404) throw error; }) : null,
+      request("/categories"), loadDraft(editor.key), id ? loadDraft(editor.backupKey) : undefined,
+    ]);
+    if (editor !== productEditor) return;
+    state.categories = categories.sort(categorySort);
+    editor.item = item;
+    editor.backup = backup;
+    editor.deleted = Boolean(id && !item);
+    if (editor.deleted && !draft && !backup) throw new Error("找不到该商品，可能已被删除。");
+    if (editor.deleted && !draft) editor.draftKey = editor.backupKey;
+    showProductVersion(editor, draft ?? (editor.deleted ? backup : undefined));
+  } catch (error) {
+    if (editor !== productEditor) return;
     status.classList.add("error");
-    message(status, "找不到该商品，可能已被删除。");
-    return;
+    message(status, error.message);
   }
-  prepareProduct(item, draft);
+}
+
+function showProductVersion(editor, draft) {
+  editor.revision = draft ? (draft.revision ?? 0) : (editor.item?.revision ?? 0);
+  editor.conflict = Boolean(editor.id && editor.revision !== editor.item?.revision);
+  prepareProduct(editor.item, draft);
   restoreDraftFields(productForm, "[name]", draft?.fields);
-  message(status);
+  message(byId("product-editor-status"));
   productForm.hidden = false;
+  renderProductConflict(editor);
+}
+
+function renderProductConflict(editor) {
+  const showingBackup = editor.draftKey === editor.backupKey;
+  byId("product-conflict").hidden = !editor.conflict && !editor.deleted && !editor.backup;
+  byId("load-latest-product").hidden = editor.deleted || (!editor.conflict && !showingBackup);
+  byId("view-conflict-draft").hidden = !editor.backup || showingBackup;
+  byId("product-conflict-message").textContent = editor.deleted ? "服务器上的商品已删除，可在这里查看本地草稿。" :
+    showingBackup ? "正在查看保留的草稿。请将需要的修改应用到最新版本。" :
+      editor.conflict ? "服务器上的商品已更新。载入最新版本时会保留当前草稿。" : "有一份因版本冲突保留的草稿。";
+}
+
+function loadDraft(key) {
+  return unsavedDrafts.has(key) ? unsavedDrafts.get(key) : draftRequest("get", key).catch(() => undefined);
 }
 
 function markProductDraftDirty() {
@@ -923,7 +1015,7 @@ function flushProductDraft() {
   if (!editor || editor.timer === null) return;
   clearTimeout(editor.timer);
   editor.timer = null;
-  writeProductDraft(editor.key, readProductDraft());
+  writeProductDraft(editor.draftKey, readProductDraft());
 }
 
 async function writeProductDraft(key, value) {
@@ -934,7 +1026,7 @@ async function writeProductDraft(key, value) {
     if (unsavedDrafts.get(key) === value) unsavedDrafts.delete(key);
     return true;
   } catch {
-    if (value !== undefined && unsavedDrafts.get(key) === value && productEditor?.key === key && !workspace.hidden) {
+    if (value !== undefined && unsavedDrafts.get(key) === value && productEditor?.draftKey === key && !workspace.hidden) {
       notice("草稿暂存在当前页面，无法保存到浏览器", true);
     }
     return false;
@@ -946,8 +1038,68 @@ function closeProductEditor() {
   flushProductDraft();
   productEditor = undefined;
   productForm.hidden = true;
+  productForm.inert = false;
+  byId("product-conflict").hidden = true;
   clearImages();
 }
+
+byId("load-latest-product").addEventListener("click", async () => {
+  const editor = productEditor;
+  if (!editor || productMutation || editor.switching) return;
+  const showingBackup = editor.draftKey === editor.backupKey;
+  if (!showingBackup && editor.backup && !window.confirm("用当前冲突草稿替换之前保留的草稿？")) return;
+  const status = byId("product-editor-status");
+  editor.switching = true;
+  productForm.inert = true;
+  try {
+    flushProductDraft();
+    const item = await request(`/products/${editor.id}`);
+    if (editor !== productEditor) return;
+    if (!showingBackup) {
+      const backup = readProductDraft();
+      if (!await writeProductDraft(editor.backupKey, backup)) throw new Error("无法保留旧草稿，当前表单仍可查看");
+      if (editor !== productEditor) return;
+      editor.backup = backup;
+      if (!await writeProductDraft(editor.key)) throw new Error("无法切换草稿，请重试");
+    } else {
+      editor.backup = await loadDraft(editor.backupKey);
+    }
+    if (editor !== productEditor) return;
+    editor.item = item;
+    editor.draftKey = editor.key;
+    const draft = await loadDraft(editor.key);
+    if (editor === productEditor) showProductVersion(editor, draft);
+  } catch (error) {
+    if (editor !== productEditor) return;
+    if (error.status === 404) {
+      editor.deleted = true;
+      renderProductConflict(editor);
+    }
+    status.classList.add("error");
+    message(status, error.message);
+  } finally {
+    editor.switching = false;
+    if (editor === productEditor) productForm.inert = false;
+  }
+});
+
+byId("view-conflict-draft").addEventListener("click", async () => {
+  const editor = productEditor;
+  if (!editor || productMutation || editor.switching) return;
+  editor.switching = true;
+  productForm.inert = true;
+  try {
+    flushProductDraft();
+    const backup = await loadDraft(editor.backupKey);
+    if (!backup || editor !== productEditor) return;
+    editor.backup = backup;
+    editor.draftKey = editor.backupKey;
+    showProductVersion(editor, backup);
+  } finally {
+    editor.switching = false;
+    if (editor === productEditor) productForm.inert = false;
+  }
+});
 
 async function openDialog(dialog, prepare, item) {
   const sequence = ++dialogOpenRequest;
@@ -1111,19 +1263,43 @@ for (const type of ["dragover", "drop"]) {
 
 function mutateProduct(mutation, success, selectForPricing = false) {
   const editor = productEditor;
-  if (!editor || productMutation) return;
+  if (!editor || productMutation || editor.switching) return;
+  if (editor.conflict || editor.deleted || editor.draftKey === editor.backupKey) {
+    message(byId("product-error"), "请在最新版本上保存或删除商品");
+    return;
+  }
   const sections = productForm.querySelector(".product-form-sections");
   productMutation = submitForm(productForm, byId("product-error"), async () => {
     const pending = mutation(editor.id);
     sections.inert = true;
-    const item = await pending;
-    if (item) state.products = upsert(state.products, item, productSort);
-    else state.products = state.products.filter((product) => product.id !== editor.id);
+    let item;
+    try {
+      item = await pending;
+    } catch (error) {
+      if (editor === productEditor && (error.status === 409 || (editor.id && error.status === 404))) {
+        editor.conflict = true;
+        editor.deleted = error.status === 404;
+        writeProductDraft(editor.draftKey, readProductDraft());
+        renderProductConflict(editor);
+        window.scrollTo(0, 0);
+        byId("product-conflict").querySelector("button:not([hidden])")?.focus({ preventScroll: true });
+      }
+      throw error;
+    }
+    state.productRequest++;
+    if (item) {
+      const { id, name, categoryId, category, updatedAt } = item;
+      const summary = { id, name, categoryId, category, updatedAt, coverId: item.images[0] ?? 0,
+        skus: item.skus.map(({ code, name }) => ({ code, name })) };
+      state.products = upsert(state.products, summary, productSort);
+      state.productPage = 0;
+    } else state.products = state.products.filter((product) => product.id !== editor.id);
     if (editor === productEditor) {
       clearTimeout(editor.timer);
       editor.timer = null;
     }
-    const draftCleared = await writeProductDraft(editor.key);
+    const draftCleared = await writeProductDraft(editor.draftKey);
+    if (!item && editor.backup) await writeProductDraft(editor.backupKey);
     if (workspace.hidden) return;
     if (editor === productEditor && location.hash === `#${editor.hash}`) {
       if (selectForPricing && editor.returnHref === "#pricing") {
@@ -1229,9 +1405,9 @@ marketForm.addEventListener("submit", (event) => {
 });
 
 byId("delete-product").addEventListener("click", () => {
-  const item = state.products.find((product) => product.id === productEditor?.id);
+  const item = productEditor?.item;
   if (!item || !window.confirm(`删除「${item.name}」及其 SKU 和图片？此操作无法撤销。`)) return;
-  mutateProduct((id) => request(`/products/${id}`, { method: "DELETE" }), "商品已删除");
+  mutateProduct((id) => request(`/products/${id}?revision=${productEditor.revision}`, { method: "DELETE" }), "商品已删除");
 });
 
 byId("delete-category").addEventListener("click", () => {
@@ -1320,11 +1496,23 @@ quoteSKU.addEventListener("change", () => {
   state.selectedSKU = quoteSKU.value;
   loadQuotes(state.selectedProduct, state.selectedSKU);
 });
-byId("product-search").addEventListener("input", renderProducts);
+byId("product-search").addEventListener("input", () => {
+  state.productPage = 0;
+  renderProducts();
+});
+byId("previous-products").addEventListener("click", () => {
+  state.productPage--;
+  renderProducts();
+});
+byId("next-products").addEventListener("click", () => {
+  state.productPage++;
+  renderProducts();
+});
 byId("clear-product-search").addEventListener("click", () => {
   const search = byId("product-search");
   search.value = "";
   search.focus();
+  state.productPage = 0;
   renderProducts();
 });
 window.addEventListener("hashchange", () => {

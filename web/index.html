@@ -75,6 +75,11 @@
               <tbody id="product-rows" role="rowgroup"></tbody>
             </table>
           </div>
+          <nav id="product-pages" class="table-actions product-pages" aria-label="商品档案分页" hidden>
+            <button id="previous-products" class="button secondary" type="button">上一页</button>
+            <span id="product-page-label" class="muted" aria-live="polite"></span>
+            <button id="next-products" class="button secondary" type="button">下一页</button>
+          </nav>
           <div id="products-empty" class="empty catalog-empty" hidden>
             <div class="empty-copy">
               <h3 id="products-empty-title">还没有商品</h3>
@@ -133,7 +138,13 @@
               <div><dt>单件采购成本</dt><dd><span id="quote-purchase">0</span> <small>CNY</small></dd></div>
             </dl>
             <div class="surface">
-              <div class="surface-bar"><h2 id="quote-list-title">平台定价</h2><a href="#markets" class="button text-button">管理市场与平台 <svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg></a></div>
+              <div class="surface-bar">
+                <h2 id="quote-list-title">平台定价</h2>
+                <div class="table-actions">
+                  <a id="quote-export" class="button secondary" download hidden>导出商品全部 SKU</a>
+                  <a href="#markets" class="button text-button">管理市场与平台 <svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
+                </div>
+              </div>
               <div id="quote-table" class="table-wrap" role="region" aria-labelledby="quote-list-title" tabindex="0" hidden>
                 <table role="table">
                   <thead role="rowgroup"><tr role="row"><th scope="col">市场 / 平台</th><th scope="col" class="numeric price-heading">建议标价</th><th scope="col" class="numeric">折后售价</th><th scope="col" class="numeric">单件海运费</th><th scope="col" class="numeric">单件成本</th><th scope="col" class="numeric">平台费用</th><th scope="col" class="numeric">预计利润</th><th scope="col" class="numeric">折后利润率</th></tr></thead>
@@ -246,6 +257,13 @@
           <h1 id="product-editor-title" tabindex="-1">新建商品</h1>
         </header>
         <p id="product-editor-status" class="notice" role="status" hidden></p>
+        <div id="product-conflict" class="surface product-conflict" hidden>
+          <p id="product-conflict-message" role="status"></p>
+          <div class="table-actions">
+            <button id="load-latest-product" class="button secondary" type="button">载入最新版本</button>
+            <button id="view-conflict-draft" class="button text-button" type="button" hidden>查看保留的草稿</button>
+          </div>
+        </div>
         <form id="product-form" hidden>
           <nav class="section-nav" aria-label="商品表单分区">
             <button class="button text-button" type="button" data-section="product-info">商品资料</button>
@@ -269,7 +287,7 @@
               <h2 id="product-cover-title">商品封面</h2>
               <div class="product-cover-content">
                 <div id="cover-upload" data-image-upload="商品封面" role="group" aria-labelledby="product-cover-title" aria-describedby="cover-upload-hint"></div>
-                <p id="cover-upload-hint" class="field-help">JPG、PNG 或 GIF<br>最多 1 张，5 MB 以内</p>
+                <p id="cover-upload-hint" class="field-help">JPG、PNG 或 GIF<br>每张最多 5 MiB<br><span id="product-upload-size">本次新图片 0 / 48 MiB</span>（含 SKU 图片）</p>
               </div>
             </section>
             <section id="product-logistics" class="surface product-form-section" aria-labelledby="product-logistics-title" tabindex="-1">

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/csv"
 	"encoding/json"
 	"image"
 	"image/png"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 )
 
 type exchangeTransport func(*http.Request) (*http.Response, error)
@@ -223,7 +225,43 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	}
 
 	item.Name = "收纳盒（更新）"
-	save("PUT", productPath, item, 200)
+	stale := item
+	saved = save("PUT", productPath, item, 200)
+	if err := json.Unmarshal(saved.Body.Bytes(), &item); err != nil {
+		t.Fatal(err)
+	}
+	stale.Description = "旧表单的描述"
+	save("PUT", productPath, stale, http.StatusConflict)
+	send("DELETE", productPath+"?revision="+strconv.FormatInt(stale.Revision, 10), "", nil, cookie, http.StatusConflict)
+	send("DELETE", productPath, "", nil, cookie, http.StatusPreconditionRequired)
+	detail := send("GET", productPath, "", nil, cookie, 200)
+	var latest product
+	if err := json.Unmarshal(detail.Body.Bytes(), &latest); err != nil || latest.Revision != stale.Revision+1 || latest.Description != "" {
+		t.Fatalf("expected the current version after rejecting stale writes: %s, %v", detail.Body, err)
+	}
+	newCost := 26.0
+	lookup := skuLookup{productLookup: productLookup{ProductID: item.ID}, SKUCode: item.SKUs[0].Code}
+	changedViaMCP, err := data.updateMCPSKU(t.Context(), skuChanges{skuLookup: lookup, Cost: &newCost})
+	if err != nil {
+		t.Fatal(err)
+	}
+	save("PUT", productPath, item, http.StatusConflict)
+	current := send("GET", productPath, "", nil, cookie, 200)
+	if err := json.Unmarshal(current.Body.Bytes(), &item); err != nil || item.SKUs[0].Cost != newCost || item.Revision != changedViaMCP.Revision {
+		t.Fatalf("expected the MCP cost to survive a stale web save: %s, %v", current.Body, err)
+	}
+	item.SKUs[0].Cost = 25
+	saved = save("PUT", productPath, item, 200)
+	if err := json.Unmarshal(saved.Body.Bytes(), &item); err != nil {
+		t.Fatal(err)
+	}
+	summary := send("GET", "/api/products?summary=1", "", nil, cookie, 200)
+	var summaries []productListItem
+	if err := json.Unmarshal(summary.Body.Bytes(), &summaries); err != nil || len(summaries) != 1 ||
+		summaries[0].CoverID != item.Images[0] || len(summaries[0].SKUs) != 2 || summaries[0].SKUs[1].Code != item.SKUs[1].Code ||
+		strings.Contains(summary.Body.String(), `"logistics"`) {
+		t.Fatalf("expected a lightweight product summary: %s, %v", summary.Body, err)
+	}
 	send("GET", originalSKUImagePath, "", nil, cookie, 200)
 	save("PUT", productPath, item, 400, "images")
 	send("GET", imagePath, "", nil, cookie, 200)
@@ -256,7 +294,8 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	prices := send("GET", productPath+"/quotes?sku=BOX%2B1", "", nil, cookie, 200)
-	if !strings.Contains(prices.Body.String(), `"price":6.49`) || !strings.Contains(prices.Body.String(), `"price":7.95,"discountedPrice":7.16`) {
+	if !strings.Contains(prices.Body.String(), `"price":6.49`) || !strings.Contains(prices.Body.String(), `"price":7.95,"discountedPrice":7.16`) ||
+		strings.Count(prices.Body.String(), `"source":"manual"`) != 2 {
 		t.Fatalf("unexpected prices: %s", prices.Body)
 	}
 	overridden := send("GET", productPath+"/quotes?sku=BOX-2", "", nil, cookie, 200)
@@ -288,6 +327,10 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	if strings.Count(before.Body.String(), `"exchangeRate":7`) != 2 || providerCalls != 0 {
 		t.Fatalf("expected both markets to use the manual fallback before the first sync: %s", before.Body)
 	}
+	prices = send("GET", productPath+"/quotes?sku=BOX%2B1", "", nil, cookie, 200)
+	if strings.Count(prices.Body.String(), `"source":"manual_fallback"`) != 2 {
+		t.Fatalf("expected quote to report the fallback source: %s", prices.Body)
+	}
 	synced := send("POST", "/api/exchange-rates/sync", "", nil, cookie, 200)
 	var configured []exchangeRate
 	if err := json.Unmarshal(synced.Body.Bytes(), &configured); err != nil {
@@ -308,6 +351,21 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	prices = send("GET", productPath+"/quotes?sku=BOX%2B1", "", nil, cookie, 200)
 	if !strings.Contains(prices.Body.String(), `"price":5.1`) || providerCalls != 2 {
 		t.Fatalf("expected the previous public rate during the outage: %s", prices.Body)
+	}
+	now := time.Now()
+	if err := data.recordRateSync(t.Context(), map[string]float64{"USD": 8}, now.Add(-time.Hour).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	quote, err := data.quoteMCPSKU(t.Context(), lookup)
+	if err != nil || len(quote.Quotes) != 2 || quote.Quotes[0].RateInfo.Source != "coinbase" || !quote.Quotes[0].RateInfo.Stale {
+		t.Fatalf("expected an expired rate in the MCP quote: %+v, %v", quote, err)
+	}
+	exported := send("GET", productPath+"/quotes.csv", "", nil, cookie, 200)
+	records, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(exported.Body.String(), "\ufeff"))).ReadAll()
+	if err != nil || len(records) != 5 || records[1][1] != "BOX+1" || records[3][1] != "BOX-2" ||
+		records[1][7] != "coinbase" || records[1][9] != "true" || records[1][12] == "" ||
+		!strings.Contains(exported.Header().Get("Content-Disposition"), "attachment") {
+		t.Fatalf("expected quotes for both SKUs and both markets: %s, %v", exported.Body, err)
 	}
 
 	item.SKUs[0].ImageID = 0
@@ -370,6 +428,6 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	}
 	send("GET", replacementCoverPath, "", nil, nil, 404)
 	send("GET", secondSKUImagePath, "", nil, nil, 200)
-	send("DELETE", productPath, "", nil, nil, 204)
+	send("DELETE", productPath+"?revision="+strconv.FormatInt(item.Revision, 10), "", nil, nil, 204)
 	send("GET", secondSKUImagePath, "", nil, nil, 404)
 }

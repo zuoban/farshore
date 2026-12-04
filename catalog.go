@@ -17,6 +17,7 @@ const (
 	maxJSONSize        = 256 << 10
 	maxProductJSONSize = 1 << 20
 	maxProductFormSize = 50 << 20
+	maxProductImages   = 48 << 20
 )
 
 var currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
@@ -98,6 +99,7 @@ type product struct {
 	SKUs        []sku     `json:"skus"`
 	Images      []int64   `json:"images"`
 	UpdatedAt   int64     `json:"updatedAt"`
+	Revision    int64     `json:"revision"`
 }
 
 func (item *product) validate() error {
@@ -150,6 +152,7 @@ type market struct {
 	FixedFeePending bool     `json:"fixedFeePending,omitempty"`
 	Margin          float64  `json:"margin"`
 	Decimals        int      `json:"decimals"`
+	rate            exchangeRate
 }
 
 func (profile *market) validate() error {
@@ -182,8 +185,9 @@ func (profile *market) validatePricing(requireFreight bool) error {
 }
 
 type quote struct {
-	Market  market        `json:"market"`
-	Amounts *quoteAmounts `json:"amounts"`
+	Market   market        `json:"market"`
+	Amounts  *quoteAmounts `json:"amounts"`
+	RateInfo quoteRateInfo `json:"rateInfo"`
 }
 
 type quoteAmounts struct {

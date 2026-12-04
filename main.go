@@ -6,7 +6,9 @@ import (
 	"errors"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"syscall"
@@ -27,6 +29,18 @@ func run() error {
 	if address == "" {
 		address = "127.0.0.1:8080"
 	}
+	code := os.Getenv("ACCESS_CODE")
+	if err := validateAccessConfig(address, code, os.Getenv("ALLOW_UNAUTHENTICATED") == "true"); err != nil {
+		return err
+	}
+	rateMaxAge := defaultQuoteRateMaxAge
+	if value := os.Getenv("QUOTE_RATE_MAX_AGE"); value != "" {
+		duration, err := time.ParseDuration(value)
+		if err != nil || duration <= 0 {
+			return errors.New("QUOTE_RATE_MAX_AGE 须为正数时长，例如 30m")
+		}
+		rateMaxAge = duration
+	}
 	path := os.Getenv("DB_PATH")
 	if path == "" {
 		path = "data/farshore.sqlite"
@@ -36,13 +50,14 @@ func run() error {
 		return err
 	}
 	defer data.db.Close()
+	data.quoteRateMaxAge = rateMaxAge
 
 	var devFiles fs.FS
 	if os.Getenv("DEV_MODE") == "true" {
 		devFiles = os.DirFS("web")
 	}
 	rates := &exchangeRates{data: data, client: &http.Client{Timeout: 5 * time.Second}}
-	handler, err := newRouter(data, newAccess(os.Getenv("ACCESS_CODE"), os.Getenv("COOKIE_SECURE") == "true"), rates, os.Getenv("MCP_TOKEN"), devFiles)
+	handler, err := newRouter(data, newAccess(code, os.Getenv("COOKIE_SECURE") == "true"), rates, os.Getenv("MCP_TOKEN"), devFiles)
 	if err != nil {
 		return err
 	}
@@ -72,4 +87,16 @@ func run() error {
 		return err
 	}
 	return <-closed
+}
+
+func validateAccessConfig(address, code string, allowUnauthenticated bool) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	ip, _ := netip.ParseAddr(host)
+	if code != "" || allowUnauthenticated || ip.Unmap().IsLoopback() {
+		return nil
+	}
+	return errors.New("监听非回环地址时须设置 ACCESS_CODE，或明确设置 ALLOW_UNAUTHENTICATED=true")
 }

@@ -45,9 +45,11 @@ func newRouter(data *store, gate *access, rates *exchangeRates, mcpToken string,
 	private.Use(gate.protect)
 	private.GET("/products", data.listProducts)
 	private.POST("/products", data.writeProduct)
+	private.GET("/products/:id", data.getProduct)
 	private.PUT("/products/:id", data.writeProduct)
 	private.DELETE("/products/:id", data.deleteProduct)
 	private.GET("/products/:id/quotes", data.productQuotes)
+	private.GET("/products/:id/quotes.csv", data.exportProductQuotes)
 	private.GET("/categories", data.listCategories)
 	private.POST("/categories", data.writeCategory)
 	private.PUT("/categories/:id", data.writeCategory)
@@ -83,12 +85,38 @@ func requestHeaders(ctx *gin.Context) {
 }
 
 func (data *store) listProducts(ctx *gin.Context) {
+	if ctx.Query("summary") == "1" {
+		items, err := data.productList(ctx.Request.Context())
+		if err != nil {
+			storageError(ctx, err)
+			return
+		}
+		ctx.JSON(http.StatusOK, items)
+		return
+	}
 	items, err := data.products(ctx.Request.Context(), 0)
 	if err != nil {
 		storageError(ctx, err)
 		return
 	}
 	ctx.JSON(http.StatusOK, items)
+}
+
+func (data *store) getProduct(ctx *gin.Context) {
+	id, ok := writeID(ctx)
+	if !ok {
+		return
+	}
+	items, err := data.products(ctx.Request.Context(), id)
+	if err != nil {
+		storageError(ctx, err)
+		return
+	}
+	if len(items) == 0 {
+		storageError(ctx, sql.ErrNoRows)
+		return
+	}
+	ctx.JSON(http.StatusOK, items[0])
 }
 
 func (data *store) writeProduct(ctx *gin.Context) {
@@ -98,6 +126,11 @@ func (data *store) writeProduct(ctx *gin.Context) {
 	}
 	ctx.Request.Body = http.MaxBytesReader(ctx.Writer, ctx.Request.Body, maxProductFormSize)
 	if err := ctx.Request.ParseMultipartForm(8 << 20); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			ctx.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "商品表单超出 50 MiB，请减少本次上传的图片"})
+			return
+		}
 		badRequest(ctx, errors.New("无法读取商品表单，请检查图片数量和大小"))
 		return
 	}
@@ -118,11 +151,25 @@ func (data *store) writeProduct(ctx *gin.Context) {
 		item.Category = ""
 	}
 	item.ID = id
+	if id != 0 && item.Revision < 1 {
+		ctx.JSON(http.StatusPreconditionRequired, gin.H{"error": "请先读取最新商品，保存时须提供其版本号"})
+		return
+	}
 	if item.Images == nil {
 		item.Images = []int64{}
 	}
 	if err := item.validate(); err != nil {
 		badRequest(ctx, err)
+		return
+	}
+	var imageBytes int64
+	for _, uploads := range form.File {
+		for _, file := range uploads {
+			imageBytes += file.Size
+		}
+	}
+	if imageBytes > maxProductImages {
+		ctx.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "本次上传的图片合计不能超过 48 MiB"})
 		return
 	}
 	files := form.File["images"]
@@ -194,7 +241,12 @@ func (data *store) deleteProduct(ctx *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := changed(data.db.ExecContext(ctx.Request.Context(), `DELETE FROM products WHERE id=?`, id)); err != nil {
+	revision, err := strconv.ParseInt(ctx.Query("revision"), 10, 64)
+	if err != nil || revision < 1 {
+		ctx.JSON(http.StatusPreconditionRequired, gin.H{"error": "请先读取最新商品，删除时须提供其版本号"})
+		return
+	}
+	if err := data.removeProduct(ctx.Request.Context(), id, revision); err != nil {
 		storageError(ctx, err)
 		return
 	}
@@ -415,6 +467,10 @@ func badRequest(ctx *gin.Context, err error) {
 }
 
 func storageError(ctx *gin.Context, err error) {
+	if errors.Is(err, errProductConflict) {
+		ctx.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		return
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		ctx.JSON(http.StatusNotFound, gin.H{"error": "未找到记录"})
 		return

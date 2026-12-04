@@ -1,22 +1,47 @@
-name: Publish container
+name: Validate and publish
 
 on:
   push:
+    branches: [master]
+  pull_request:
     branches: [master]
   workflow_dispatch:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
-  group: publish-container
+  group: ${{ github.event_name == 'pull_request' && github.ref || 'publish-container' }}
   cancel-in-progress: false
 
 jobs:
-  publish:
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+  validate:
     runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+      - name: Run tests
+        run: go test -race ./...
+      - name: Vet Go code
+        run: go vet ./...
+      - name: Check JavaScript syntax
+        run: |
+          node --check web/app.js
+          node --check web/dev-reload.js
+
+  publish:
+    needs: validate
+    if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

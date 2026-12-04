@@ -15,8 +15,9 @@ import (
 )
 
 const (
-	publicExchangeURL    = "https://api.coinbase.com/v2/exchange-rates?currency=CNY"
-	exchangeSyncInterval = 10 * time.Minute
+	publicExchangeURL      = "https://api.coinbase.com/v2/exchange-rates?currency=CNY"
+	exchangeSyncInterval   = 10 * time.Minute
+	defaultQuoteRateMaxAge = 30 * time.Minute
 )
 
 var (
@@ -33,6 +34,30 @@ type exchangeRate struct {
 	AttemptedAt int64    `json:"attemptedAt"`
 }
 
+type quoteRateInfo struct {
+	Source      string `json:"source"`
+	SyncedAt    int64  `json:"syncedAt"`
+	AttemptedAt int64  `json:"attemptedAt"`
+	Stale       bool   `json:"stale"`
+}
+
+func (rate exchangeRate) quoteInfo(effective *float64, now time.Time, maxAge time.Duration) quoteRateInfo {
+	info := quoteRateInfo{SyncedAt: rate.SyncedAt, AttemptedAt: rate.AttemptedAt}
+	switch {
+	case rate.Currency == "CNY":
+		info.Source = "fixed"
+	case effective == nil:
+		info.Source = "unavailable"
+	case !rate.AutoSync:
+		info.Source = "manual"
+	case rate.SyncedRate == nil:
+		info.Source = "manual_fallback"
+	default:
+		info.Source = "coinbase"
+		info.Stale = rate.SyncedAt == 0 || now.Sub(time.UnixMilli(rate.SyncedAt)) > maxAge
+	}
+	return info
+}
 func (rate *exchangeRate) validate() error {
 	rate.Currency = strings.ToUpper(strings.TrimSpace(rate.Currency))
 	if !currencyCode.MatchString(rate.Currency) {
