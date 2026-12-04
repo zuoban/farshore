@@ -10,8 +10,14 @@ func TestQuoteRoundsUpAtCurrencyPrecision(t *testing.T) {
 
 	profile := market{ExchangeRate: new(7.0), FreightRate: new(500.0), FeePercent: 15, FixedFee: 3.5, Margin: 20, Decimals: 2}
 	result := calculateQuote(25, 20, volume, profile).Amounts
-	if result == nil || result.FreightCNY != 3 || result.TotalLocal != 4.5 || result.Price != 6.93 || result.Profit != 1.3905 || result.ActualMargin < 20 {
+	if result == nil || result.FreightCNY != 3 || result.TotalLocal != 4.5 || result.Price != 6.93 || result.DiscountedPrice != 6.93 || result.Profit != 1.3905 || result.ActualMargin < 20 {
 		t.Fatalf("unexpected quote: %+v", result)
+	}
+
+	profile.DiscountPercent = 10
+	result = calculateQuote(25, 20, volume, profile).Amounts
+	if result == nil || result.Price != 7.7 || result.DiscountedPrice != 6.93 || result.PlatformFee != 1.0395 || result.Profit != 1.3905 || result.ActualMargin < 20 {
+		t.Fatalf("unexpected discounted quote: %+v", result)
 	}
 
 	profile = market{ExchangeRate: new(1.0), FreightRate: new(0.0), FeePercent: 49.99, Margin: 50, Decimals: 2}

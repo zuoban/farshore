@@ -145,6 +145,7 @@ type market struct {
 	ExchangeRate    *float64 `json:"exchangeRate"`
 	FreightRate     *float64 `json:"freightRate"`
 	FeePercent      float64  `json:"feePercent"`
+	DiscountPercent float64  `json:"discountPercent"`
 	FixedFee        float64  `json:"fixedFee"`
 	FixedFeePending bool     `json:"fixedFeePending,omitempty"`
 	Margin          float64  `json:"margin"`
@@ -170,6 +171,9 @@ func (profile *market) validatePricing(requireFreight bool) error {
 		(profile.FreightRate != nil && !between(*profile.FreightRate, 0, 100000000)) {
 		return errors.New("请输入有效的海运费（CNY/m³）")
 	}
+	if !between(profile.DiscountPercent, 0, 99.99) {
+		return errors.New("平台折扣须在 0% 到 99.99% 之间")
+	}
 	if !between(profile.FeePercent, 0, 99.99) || !between(profile.Margin, 0, 99.99) ||
 		profile.FeePercent+profile.Margin > 99.99 {
 		return errors.New("平台费率和目标利润率须为非负数，合计最多 99.99%")
@@ -183,12 +187,13 @@ type quote struct {
 }
 
 type quoteAmounts struct {
-	FreightCNY   float64 `json:"freightCny"`
-	TotalLocal   float64 `json:"totalLocal"`
-	Price        float64 `json:"price"`
-	PlatformFee  float64 `json:"platformFee"`
-	Profit       float64 `json:"profit"`
-	ActualMargin float64 `json:"actualMargin"`
+	FreightCNY      float64 `json:"freightCny"`
+	TotalLocal      float64 `json:"totalLocal"`
+	Price           float64 `json:"price"`
+	DiscountedPrice float64 `json:"discountedPrice"`
+	PlatformFee     float64 `json:"platformFee"`
+	Profit          float64 `json:"profit"`
+	ActualMargin    float64 `json:"actualMargin"`
 }
 
 func cartonVolume(carton dimensions) *big.Rat {
@@ -215,26 +220,40 @@ func calculateQuote(cost float64, unitsPerCarton int, volume *big.Rat, profile m
 	unrounded.Quo(unrounded, availablePercent)
 	scale := big.NewInt(int64(math.Pow10(profile.Decimals)))
 	minorUnits := new(big.Rat).Mul(unrounded, new(big.Rat).SetInt(scale))
-	whole, remainder := new(big.Int), new(big.Int)
-	whole.QuoRem(minorUnits.Num(), minorUnits.Denom(), remainder)
-	if remainder.Sign() > 0 {
-		whole.Add(whole, big.NewInt(1))
-	}
-	price := new(big.Rat).SetFrac(whole, scale)
-	fee := new(big.Rat).Mul(price, decimal(profile.FeePercent))
+	// Round up the sale target before deriving a list price that covers it.
+	minimumSaleUnits := ceilMinorUnits(minorUnits)
+	retainedFraction := new(big.Rat).Sub(hundred, decimal(profile.DiscountPercent))
+	retainedFraction.Quo(retainedFraction, hundred)
+	listUnits := ceilMinorUnits(new(big.Rat).Quo(new(big.Rat).SetInt(minimumSaleUnits), retainedFraction))
+	price := new(big.Rat).SetFrac(listUnits, scale)
+	saleUnits := new(big.Rat).Mul(new(big.Rat).SetInt(listUnits), retainedFraction)
+	saleUnits.Add(saleUnits, big.NewRat(1, 2))
+	roundedSaleUnits := new(big.Int).Quo(saleUnits.Num(), saleUnits.Denom())
+	discountedPrice := new(big.Rat).SetFrac(roundedSaleUnits, scale)
+	fee := new(big.Rat).Mul(discountedPrice, decimal(profile.FeePercent))
 	fee.Quo(fee, hundred)
-	profit := new(big.Rat).Sub(price, total)
+	profit := new(big.Rat).Sub(discountedPrice, total)
 	profit.Sub(profit, fee)
 	margin := new(big.Rat)
-	if price.Sign() > 0 {
-		margin.Quo(profit, price)
+	if discountedPrice.Sign() > 0 {
+		margin.Quo(profit, discountedPrice)
 		margin.Mul(margin, hundred)
 	}
 	result.Amounts = &quoteAmounts{
 		FreightCNY: floatValue(freight), TotalLocal: floatValue(total), Price: floatValue(price),
-		PlatformFee: floatValue(fee), Profit: floatValue(profit), ActualMargin: floatValue(margin),
+		DiscountedPrice: floatValue(discountedPrice),
+		PlatformFee:     floatValue(fee), Profit: floatValue(profit), ActualMargin: floatValue(margin),
 	}
 	return result
+}
+
+func ceilMinorUnits(units *big.Rat) *big.Int {
+	whole, remainder := new(big.Int), new(big.Int)
+	whole.QuoRem(units.Num(), units.Denom(), remainder)
+	if remainder.Sign() > 0 {
+		whole.Add(whole, big.NewInt(1))
+	}
+	return whole
 }
 
 func decimal(value float64) *big.Rat {

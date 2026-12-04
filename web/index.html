@@ -136,7 +136,7 @@
               <div class="surface-bar"><h2 id="quote-list-title">平台定价</h2><a href="#markets" class="button text-button">管理市场与平台 <svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg></a></div>
               <div id="quote-table" class="table-wrap" role="region" aria-labelledby="quote-list-title" tabindex="0" hidden>
                 <table role="table">
-                  <thead role="rowgroup"><tr role="row"><th scope="col">市场 / 平台</th><th scope="col" class="numeric price-heading">建议售价</th><th scope="col" class="numeric">单件海运费</th><th scope="col" class="numeric">单件成本</th><th scope="col" class="numeric">平台费用</th><th scope="col" class="numeric">预计利润</th><th scope="col" class="numeric">售价利润率</th></tr></thead>
+                  <thead role="rowgroup"><tr role="row"><th scope="col">市场 / 平台</th><th scope="col" class="numeric price-heading">建议标价</th><th scope="col" class="numeric">折后售价</th><th scope="col" class="numeric">单件海运费</th><th scope="col" class="numeric">单件成本</th><th scope="col" class="numeric">平台费用</th><th scope="col" class="numeric">预计利润</th><th scope="col" class="numeric">折后利润率</th></tr></thead>
                   <tbody id="quote-rows" role="rowgroup"></tbody>
                 </table>
               </div>
@@ -145,7 +145,8 @@
             <details class="formula">
               <summary>查看定价公式</summary>
               <p>单件海运费 = 外箱长 × 宽 × 高（cm³）÷ 1,000,000 × 该市场平台的每立方米海运费 ÷ 装箱数。</p>
-              <p>市场币种成本 =（采购成本 + 单件海运费 + 单件固定成本）÷ 汇率。建议售价 = 市场币种成本 ÷（1 − 平台费率 − 目标利润率），按市场金额小数位向上取整。</p>
+              <p>市场币种成本 =（采购成本 + 单件海运费 + 单件固定成本）÷ 汇率。</p>
+              <p>最低折后售价 = 市场币种成本 ÷（1 − 平台费率 − 目标利润率）。建议标价 = 最低折后售价 ÷（1 − 平台折扣），两步均按市场金额小数位向上取整。折后售价按金额小数位四舍五入，平台费和利润均以折后售价计算。</p>
             </details>
           </div>
         </div>
@@ -153,14 +154,14 @@
 
       <section id="markets" class="view" aria-labelledby="markets-title" hidden>
         <header class="page-header">
-          <div><h1 id="markets-title" tabindex="-1">市场与平台</h1><p>为各销售渠道设置币种、海运费、平台费用和目标利润率</p></div>
+          <div><h1 id="markets-title" tabindex="-1">市场与平台</h1><p>为各销售渠道设置币种、海运费、平台费用、折扣和目标利润率</p></div>
           <button class="button primary" type="button" data-action="new-market"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg>添加市场平台</button>
         </header>
         <div class="surface">
           <div class="surface-bar"><h2 id="market-list-title">定价配置 <span id="market-count" class="count"></span></h2><a href="#rates" class="button text-button">管理汇率 <svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg></a></div>
           <div id="market-table" class="table-wrap" role="region" aria-labelledby="market-list-title" tabindex="0" hidden>
             <table role="table">
-              <thead role="rowgroup"><tr role="row"><th scope="col">市场 / 平台</th><th scope="col">币种</th><th scope="col" class="numeric">海运费（CNY/m³）</th><th scope="col" class="numeric">平台费率</th><th scope="col" class="numeric">固定成本（CNY）</th><th scope="col" class="numeric">目标利润率</th><th scope="col" class="actions-heading">操作</th></tr></thead>
+              <thead role="rowgroup"><tr role="row"><th scope="col">市场 / 平台</th><th scope="col">币种</th><th scope="col" class="numeric">海运费（CNY/m³）</th><th scope="col" class="numeric">平台费率</th><th scope="col" class="numeric">平台折扣</th><th scope="col" class="numeric">固定成本（CNY）</th><th scope="col" class="numeric">目标利润率</th><th scope="col" class="actions-heading">操作</th></tr></thead>
               <tbody id="market-rows" role="rowgroup"></tbody>
             </table>
           </div>
@@ -371,9 +372,10 @@
             <svg class="icon" aria-hidden="true"><use href="#icon-chevron-down"/></svg>
           </span></label>
           <label>海运费（CNY/m³）<input name="freightRate" type="number" inputmode="decimal" step="any" min="0" max="100000000" required></label>
-          <label>平台费率（售价 %）<input name="feePercent" type="number" inputmode="decimal" min="0" max="99.99" step="any" required></label>
+          <label>平台费率（折后售价 %）<input name="feePercent" type="number" inputmode="decimal" min="0" max="99.99" step="any" required></label>
           <label>单件固定成本（CNY）<input name="fixedFee" type="number" inputmode="decimal" min="0" max="10000000000000000" step="any" required></label>
-          <label>目标利润率（售价 %）<input name="margin" type="number" inputmode="decimal" min="0" max="99.99" step="any" required></label>
+          <label>目标利润率（折后售价 %）<input name="margin" type="number" inputmode="decimal" min="0" max="99.99" step="any" required></label>
+          <label>平台折扣（%）<input name="discountPercent" type="number" inputmode="decimal" min="0" max="99.99" step="any" required aria-describedby="market-discount-help"><span id="market-discount-help" class="field-help">填 10 表示打九折，填 0 表示原价销售</span></label>
         </div>
         <p class="field-help">固定成本可包含尾程运费、固定交易费等按件支出</p>
       </div>

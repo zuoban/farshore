@@ -361,6 +361,7 @@ function renderMarkets() {
     cell(row, profile.currency);
     cell(row, profile.freightRate === null ? "待配置" : numbers.format(profile.freightRate));
     cell(row, `${numbers.format(profile.feePercent)}%`);
+    cell(row, `${numbers.format(profile.discountPercent)}%`);
     cell(row, profile.fixedFeePending ? "待汇率换算" : `${numbers.format(profile.fixedFee)} CNY`);
     cell(row, `${numbers.format(profile.margin)}%`);
     const edit = button("编辑", "edit-market", profile.id);
@@ -482,6 +483,7 @@ async function loadQuotes(id, code, refresh = false) {
       if (amounts) {
         const money = (value) => `${moneyFormats[market.decimals].format(value)} ${market.currency}`;
         cell(row, node("strong", money(amounts.price), "price-value"));
+        cell(row, money(amounts.discountedPrice));
         cell(row, `${numbers.format(amounts.freightCny)} CNY`);
         cell(row, money(amounts.totalLocal));
         cell(row, money(amounts.platformFee));
@@ -489,7 +491,7 @@ async function loadQuotes(id, code, refresh = false) {
         cell(row, `${moneyFormats[2].format(amounts.actualMargin)}%`);
       } else {
         const actions = row.insertCell();
-        actions.colSpan = 6;
+        actions.colSpan = 7;
         actions.className = "quote-setup";
         if (market.freightRate === null) {
           const edit = button("配置海运费", "edit-market", market.id);
@@ -672,8 +674,8 @@ function openMarket(profile) {
   byId("delete-market").hidden = !profile;
   marketForm.elements.currency.replaceChildren(new Option("请选择币种", ""),
     ...state.rates.map((rate) => new Option(rate.currency, rate.currency)));
-  fillForm(marketForm, profile || { decimals: 2, feePercent: 0, fixedFee: 0, margin: 0 },
-    ["name", "platform", "currency", "freightRate", "feePercent", "fixedFee", "margin", "decimals"]);
+  fillForm(marketForm, profile || { decimals: 2, feePercent: 0, discountPercent: 0, fixedFee: 0, margin: 0 },
+    ["name", "platform", "currency", "freightRate", "feePercent", "discountPercent", "fixedFee", "margin", "decimals"]);
   if (profile?.fixedFeePending) marketForm.elements.fixedFee.value = "";
   marketDialog.showModal();
   marketDialog.querySelector(".dialog-body").scrollTop = 0;
@@ -761,6 +763,7 @@ function marketPayload() {
     name: fields.name.value, platform: fields.platform.value, currency: fields.currency.value,
     freightRate: fields.freightRate.valueAsNumber,
     feePercent: fields.feePercent.valueAsNumber,
+    discountPercent: fields.discountPercent.valueAsNumber,
     fixedFee: fields.fixedFee.valueAsNumber, margin: fields.margin.valueAsNumber, decimals: Number(fields.decimals.value),
   };
 }

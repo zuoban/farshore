@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS markets (
 	currency TEXT NOT NULL REFERENCES exchange_rates(currency),
 	freight_rate REAL CHECK (freight_rate BETWEEN 0 AND 100000000),
 	fee_percent REAL NOT NULL,
+	discount_percent REAL NOT NULL DEFAULT 0 CHECK (discount_percent BETWEEN 0 AND 99.99),
 	fixed_fee REAL NOT NULL,
 	fixed_fee_pending INTEGER NOT NULL DEFAULT 0,
 	margin REAL NOT NULL,
@@ -129,9 +130,10 @@ func initializeStore(db *sql.DB) error {
 	if _, err := tx.Exec(schema); err != nil {
 		return err
 	}
-	var marketFreight, marketFixedFeeCNY, legacyMarketRate, legacyAutoRate, legacyProductFreight, productLogistics, legacySKUs, legacyCategory bool
+	var marketFreight, marketDiscount, marketFixedFeeCNY, legacyMarketRate, legacyAutoRate, legacyProductFreight, productLogistics, legacySKUs, legacyCategory bool
 	if err := tx.QueryRow(`SELECT
 		EXISTS(SELECT 1 FROM pragma_table_info('markets') WHERE name = 'freight_rate'),
+		EXISTS(SELECT 1 FROM pragma_table_info('markets') WHERE name = 'discount_percent'),
 		EXISTS(SELECT 1 FROM pragma_table_info('markets') WHERE name = 'fixed_fee_pending'),
 		EXISTS(SELECT 1 FROM pragma_table_info('markets') WHERE name = 'exchange_rate'),
 		EXISTS(SELECT 1 FROM pragma_table_info('markets') WHERE name = 'auto_exchange_rate'),
@@ -139,7 +141,7 @@ func initializeStore(db *sql.DB) error {
 		EXISTS(SELECT 1 FROM pragma_table_info('products') WHERE name = 'logistics'),
 		EXISTS(SELECT 1 FROM pragma_table_info('skus') WHERE name = 'variant'),
 		EXISTS(SELECT 1 FROM pragma_table_info('products') WHERE name = 'category')`).
-		Scan(&marketFreight, &marketFixedFeeCNY, &legacyMarketRate, &legacyAutoRate, &legacyProductFreight, &productLogistics, &legacySKUs, &legacyCategory); err != nil {
+		Scan(&marketFreight, &marketDiscount, &marketFixedFeeCNY, &legacyMarketRate, &legacyAutoRate, &legacyProductFreight, &productLogistics, &legacySKUs, &legacyCategory); err != nil {
 		return err
 	}
 	if !marketFreight {
@@ -149,6 +151,11 @@ func initializeStore(db *sql.DB) error {
 	}
 	if legacyMarketRate {
 		if err := migrateMarketRates(tx, legacyAutoRate); err != nil {
+			return err
+		}
+	}
+	if !legacyMarketRate && !marketDiscount {
+		if _, err := tx.Exec(`ALTER TABLE markets ADD COLUMN discount_percent REAL NOT NULL DEFAULT 0 CHECK (discount_percent BETWEEN 0 AND 99.99)`); err != nil {
 			return err
 		}
 	}
@@ -582,7 +589,7 @@ func (data *store) markets(ctx context.Context) ([]market, error) {
 
 func readMarkets(ctx context.Context, db catalogQueries, id int64) ([]market, error) {
 	rows, err := db.QueryContext(ctx, `SELECT markets.id, name, platform, markets.currency, `+effectiveRateSQL+`,
-		freight_rate, fee_percent, CASE WHEN fixed_fee_pending=0 THEN fixed_fee ELSE 0 END,
+		freight_rate, fee_percent, discount_percent, CASE WHEN fixed_fee_pending=0 THEN fixed_fee ELSE 0 END,
 		fixed_fee_pending, margin, decimals
 		FROM markets JOIN exchange_rates ON markets.currency=exchange_rates.currency
 		WHERE (? = 0 OR markets.id = ?) ORDER BY name, platform, markets.id`, id, id)
@@ -594,7 +601,7 @@ func readMarkets(ctx context.Context, db catalogQueries, id int64) ([]market, er
 	for rows.Next() {
 		var profile market
 		if err := rows.Scan(&profile.ID, &profile.Name, &profile.Platform, &profile.Currency, &profile.ExchangeRate,
-			&profile.FreightRate, &profile.FeePercent, &profile.FixedFee, &profile.FixedFeePending, &profile.Margin, &profile.Decimals); err != nil {
+			&profile.FreightRate, &profile.FeePercent, &profile.DiscountPercent, &profile.FixedFee, &profile.FixedFeePending, &profile.Margin, &profile.Decimals); err != nil {
 			return nil, err
 		}
 		profiles = append(profiles, profile)
@@ -617,14 +624,14 @@ func writeMarket(ctx context.Context, db catalogQueries, profile *market) error 
 	}
 	if profile.ID != 0 {
 		return changed(db.ExecContext(ctx, `UPDATE markets SET name=?, platform=?, currency=?,
-			freight_rate=?, fee_percent=?, fixed_fee=CASE WHEN ? THEN fixed_fee ELSE ? END,
+			freight_rate=?, fee_percent=?, discount_percent=?, fixed_fee=CASE WHEN ? THEN fixed_fee ELSE ? END,
 			fixed_fee_pending=?, margin=?, decimals=? WHERE id=?`, profile.Name, profile.Platform,
-			profile.Currency, profile.FreightRate, profile.FeePercent,
+			profile.Currency, profile.FreightRate, profile.FeePercent, profile.DiscountPercent,
 			profile.FixedFeePending, profile.FixedFee, profile.FixedFeePending, profile.Margin, profile.Decimals, profile.ID))
 	}
-	result, err := db.ExecContext(ctx, `INSERT INTO markets(name, platform, currency, freight_rate, fee_percent, fixed_fee, margin, decimals)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, profile.Name, profile.Platform, profile.Currency,
-		profile.FreightRate, profile.FeePercent, profile.FixedFee, profile.Margin, profile.Decimals)
+	result, err := db.ExecContext(ctx, `INSERT INTO markets(name, platform, currency, freight_rate, fee_percent, discount_percent, fixed_fee, margin, decimals)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, profile.Name, profile.Platform, profile.Currency,
+		profile.FreightRate, profile.FeePercent, profile.DiscountPercent, profile.FixedFee, profile.Margin, profile.Decimals)
 	if err != nil {
 		return err
 	}
