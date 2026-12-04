@@ -482,12 +482,13 @@ async function loadQuotes(id, code, refresh = false) {
       rowHeading(row, ...labels);
       if (amounts) {
         const money = (value) => `${moneyFormats[market.decimals].format(value)} ${market.currency}`;
+        const localToCny = (value) => `${moneyFormats[2].format(value * market.exchangeRate)} CNY`;
         cell(row, node("strong", money(amounts.price), "price-value"));
         cell(row, money(amounts.discountedPrice));
         cell(row, `${numbers.format(amounts.freightCny)} CNY`);
-        cell(row, money(amounts.totalLocal));
-        cell(row, money(amounts.platformFee));
-        cell(row, money(amounts.profit));
+        cell(row, localToCny(amounts.totalLocal));
+        cell(row, localToCny(amounts.platformFee));
+        cell(row, localToCny(amounts.profit));
         cell(row, `${moneyFormats[2].format(amounts.actualMargin)}%`);
       } else {
         const actions = row.insertCell();
