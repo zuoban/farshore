@@ -40,7 +40,7 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 		))}, nil
 	})}
 	rates := &exchangeRates{client: client, data: data}
-	router, err := newRouter(data, newAccess("test-code", false), rates)
+	router, err := newRouter(data, newAccess("test-code", false), rates, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +252,7 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	router, err = newRouter(data, newAccess("", false), &exchangeRates{client: client, data: data})
+	router, err = newRouter(data, newAccess("", false), &exchangeRates{client: client, data: data}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,192 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+func TestMCPManagement(t *testing.T) {
+	ctx := t.Context()
+	data, err := openStore(filepath.Join(t.TempDir(), "catalog.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { data.db.Close() })
+	rates := &exchangeRates{data: data, client: &http.Client{Transport: exchangeTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(
+			`{"data":{"currency":"CNY","rates":{"USD":"0.125"}}}`,
+		))}, nil
+	})}}
+	const token = "test-mcp-token"
+	router, err := newRouter(data, newAccess("web-code", false), rates, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(method, path, body, token, origin string, cookie *http.Cookie, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, req)
+		if response.Code != status {
+			t.Fatalf("%s %s: got %d, want %d: %s", method, path, response.Code, status, response.Body)
+		}
+		return response
+	}
+	cookie := request("POST", "/api/session", `{"code":"web-code"}`, "", "", nil, 204).Result().Cookies()[0]
+	request("POST", "/mcp", "{}", "", "", cookie, 401)
+	request("POST", "/mcp", "{}", "wrong-token", "", nil, 401)
+	request("POST", "/mcp", "{}", token, "https://elsewhere.example", nil, 403)
+	request("GET", "/api/products", "", token, "", nil, 401)
+
+	server := httptest.NewServer(router)
+	t.Cleanup(server.Close)
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test-agent", Version: "1"}, nil).Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint: server.URL + "/mcp",
+		HTTPClient: &http.Client{Transport: exchangeTransport(func(req *http.Request) (*http.Response, error) {
+			req = req.Clone(req.Context())
+			req.Header.Set("Authorization", "Bearer "+token)
+			return http.DefaultTransport.RoundTrip(req)
+		})},
+		DisableStandaloneSSE: true,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { session.Close() })
+	tools, err := session.ListTools(ctx, nil)
+	if err != nil || len(tools.Tools) != 14 {
+		t.Fatalf("tool discovery: %+v, %v", tools, err)
+	}
+	call := func(name string, args any, output any) {
+		t.Helper()
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil || result.IsError {
+			t.Fatalf("%s: %v, %v", name, result, err)
+		}
+		decodeMCPResult(t, result.StructuredContent, output)
+	}
+	var group category
+	call("save_category", map[string]any{"name": "家居"}, &group)
+	var item product
+	call("create_product", newProduct{
+		Name: "收纳盒", CategoryID: group.ID, Description: "保留描述",
+		Logistics: logistics{Weight: 0.2, Package: dimensions{15, 10, 5}, Carton: dimensions{60, 40, 50}, UnitsPerCarton: 20},
+		SKUs:      []newSKU{{Code: "BOX-S", Name: "小号", Cost: 25}, {Code: "BOX-L", Name: "大号", Cost: 45}},
+	}, &item)
+	id := item.ID
+	if id <= 0 || item.Category != "家居" {
+		t.Fatalf("unexpected product: %+v", item)
+	}
+	file := upload{mediaType: "image/png", content: []byte("test image")}
+	if err := data.saveProduct(ctx, &item, &file, map[int]upload{0: file}); err != nil {
+		t.Fatal(err)
+	}
+	cover, skuImage := item.Images[0], item.SKUs[0].ImageID
+	var results productSearchResult
+	call("search_products", map[string]any{"query": "box-s", "limit": 1}, &results)
+	if len(results.Items) != 1 || results.Items[0].ID != id || results.NextOffset != nil {
+		t.Fatalf("unexpected search results: %+v", results)
+	}
+	call("add_sku", map[string]any{"productId": id, "sku": newSKU{Code: "BOX-M", Name: "中号", Cost: 0}}, &item)
+	call("update_sku", map[string]any{"productId": id, "skuCode": "BOX-S", "cost": 35}, &item)
+	call("update_product", map[string]any{"productId": id, "categoryId": 0, "logistics": map[string]any{"unitsPerCarton": 24}}, &item)
+	if item.SKUs[0].Cost != 35 || len(item.SKUs) != 3 || item.SKUs[1].Cost != 45 ||
+		item.SKUs[0].ImageID != skuImage || !reflect.DeepEqual(item.Images, []int64{cover}) ||
+		item.Description != "保留描述" || item.CategoryID != 0 || item.Logistics.UnitsPerCarton != 24 || item.Logistics.Weight != 0.2 {
+		t.Fatalf("updates did not preserve unrelated data: %+v", item)
+	}
+	invalid, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "update_sku", Arguments: map[string]any{
+		"productId": id, "skuCode": "BOX-S", "code": "BOX-L",
+	}})
+	if err != nil || !invalid.IsError {
+		t.Fatalf("duplicate SKU update must fail: %+v, %v", invalid, err)
+	}
+	call("get_product", map[string]any{"productId": id}, &item)
+	if item.SKUs[0].Code != "BOX-S" {
+		t.Fatalf("failed update changed SKU: %+v", item.SKUs[0])
+	}
+	call("update_sku", map[string]any{"productId": id, "skuCode": "BOX-S", "overrides": map[string]any{"weight": 0.3}}, &item)
+	call("update_sku", map[string]any{"productId": id, "skuCode": "BOX-S", "overrides": map[string]any{"unitsPerCarton": 12}}, &item)
+	if item.SKUs[0].Overrides.Weight == nil || *item.SKUs[0].Overrides.Weight != 0.3 {
+		t.Fatalf("SKU weight override was lost: %+v", item.SKUs[0])
+	}
+	var updated product
+	call("update_sku", map[string]any{"productId": id, "skuCode": "BOX-S", "clearOverrides": []string{"weight"}}, &updated)
+	if overrides := updated.SKUs[0].Overrides; overrides.Weight != nil || overrides.UnitsPerCarton == nil || *overrides.UnitsPerCarton != 12 {
+		t.Fatalf("incorrect SKU override reset: %+v", overrides)
+	}
+	call("save_category", map[string]any{"categoryId": group.ID, "name": "收纳"}, &group)
+	var categories mcpItems[category]
+	call("list_categories", nil, &categories)
+	if len(categories.Items) != 1 || categories.Items[0] != group || group.Name != "收纳" {
+		t.Fatalf("unexpected categories: %+v", categories)
+	}
+
+	var rate exchangeRate
+	call("save_exchange_rate", map[string]any{"currency": "usd", "manualRate": 7}, &rate)
+	call("save_exchange_rate", map[string]any{"currency": "USD", "autoSync": true}, &rate)
+	if rate.ManualRate == nil || *rate.ManualRate != 7 {
+		t.Fatalf("manual fallback was lost: %+v", rate)
+	}
+	var rateList mcpItems[exchangeRate]
+	call("sync_exchange_rates", nil, &rateList)
+	if len(rateList.Items) != 2 || rateList.Items[1].SyncedRate == nil || *rateList.Items[1].SyncedRate != 8 {
+		t.Fatalf("unexpected synced rates: %+v", rateList)
+	}
+	var profile market
+	call("save_market", map[string]any{"name": "US", "platform": "Shop", "currency": "USD", "freightRate": 250}, &profile)
+	call("save_market", map[string]any{"marketId": profile.ID, "feePercent": 10, "margin": 15}, &profile)
+	if profile.FeePercent != 10 || profile.FreightRate == nil || *profile.FreightRate != 250 {
+		t.Fatalf("unexpected market: %+v", profile)
+	}
+	var markets mcpItems[market]
+	call("list_markets", nil, &markets)
+	if len(markets.Items) != 1 || !reflect.DeepEqual(markets.Items[0], profile) {
+		t.Fatalf("unexpected markets: %+v", markets)
+	}
+	call("save_exchange_rate", map[string]any{"currency": "USD", "clearManualRate": true}, &rate)
+	call("list_exchange_rates", nil, &rateList)
+	if len(rateList.Items) != 2 || !reflect.DeepEqual(rateList.Items[1], rate) || rate.ManualRate != nil {
+		t.Fatalf("unexpected rates after clearing the fallback: %+v", rateList)
+	}
+	var mcpQuote, webQuote skuQuotes
+	call("quote_sku", map[string]any{"productId": id, "skuCode": "BOX-S"}, &mcpQuote)
+	response := request("GET", fmt.Sprintf("/api/products/%d/quotes?sku=BOX-S", id), "", "", "", cookie, 200)
+	if err := json.Unmarshal(response.Body.Bytes(), &webQuote); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(mcpQuote, webQuote) || mcpQuote.PurchaseCost != 35 ||
+		len(mcpQuote.Quotes) != 1 || mcpQuote.Quotes[0].Amounts == nil {
+		t.Fatalf("MCP quote %+v differs from web quote %+v", mcpQuote, webQuote)
+	}
+}
+
+func decodeMCPResult(t *testing.T, content, output any) {
+	t.Helper()
+	encoded, err := json.Marshal(content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(encoded, output); err != nil {
+		t.Fatalf("decode MCP result %s: %v", encoded, err)
+	}
+}

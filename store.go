@@ -70,6 +70,10 @@ CREATE TABLE IF NOT EXISTS exchange_rates (
 	attempted_at INTEGER NOT NULL DEFAULT 0
 );
 INSERT OR IGNORE INTO exchange_rates(currency, manual_rate, auto_sync) VALUES ('CNY', 1, 0);
+CREATE TABLE IF NOT EXISTS mcp_credentials (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	token_digest BLOB NOT NULL CHECK (length(token_digest) = 32)
+);
 ` + marketSchema + skuSchema
 
 const skuImagePosition = -2
@@ -296,7 +300,49 @@ func (data *store) products(ctx context.Context, id int64) ([]product, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
+	items, err := readProducts(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	return items, tx.Commit()
+}
 
+type skuQuotes struct {
+	CartonCBM      float64 `json:"cartonCbm"`
+	UnitsPerCarton int     `json:"unitsPerCarton"`
+	PurchaseCost   float64 `json:"purchaseCost"`
+	Quotes         []quote `json:"quotes"`
+}
+
+func (data *store) quotesForSKU(ctx context.Context, id int64, code string) (skuQuotes, error) {
+	items, err := data.products(ctx, id)
+	if err != nil {
+		return skuQuotes{}, err
+	}
+	if len(items) == 0 {
+		return skuQuotes{}, sql.ErrNoRows
+	}
+	item := items[0]
+	for _, entry := range item.SKUs {
+		if entry.Code != code {
+			continue
+		}
+		profiles, err := data.markets(ctx)
+		if err != nil {
+			return skuQuotes{}, err
+		}
+		logistics := entry.Overrides.apply(item.Logistics)
+		volume := cartonVolume(logistics.Carton)
+		quotes := make([]quote, 0, len(profiles))
+		for _, profile := range profiles {
+			quotes = append(quotes, calculateQuote(entry.Cost, logistics.UnitsPerCarton, volume, profile))
+		}
+		return skuQuotes{floatValue(volume), logistics.UnitsPerCarton, entry.Cost, quotes}, nil
+	}
+	return skuQuotes{}, sql.ErrNoRows
+}
+
+func readProducts(ctx context.Context, tx *sql.Tx, id int64) ([]product, error) {
 	items := make([]product, 0)
 	positions := make(map[int64]int)
 	if err := eachRow(ctx, tx, `SELECT products.id, products.name, COALESCE(category_id, 0), COALESCE(categories.name, ''),
@@ -345,7 +391,7 @@ func (data *store) products(ctx context.Context, id int64) ([]product, error) {
 	}); err != nil {
 		return nil, err
 	}
-	return items, tx.Commit()
+	return items, nil
 }
 
 func eachRow(ctx context.Context, tx *sql.Tx, query string, id int64, scan func(*sql.Rows) error) error {
@@ -368,7 +414,14 @@ func (data *store) saveProduct(ctx context.Context, item *product, cover *upload
 		return err
 	}
 	defer tx.Rollback()
+	if err := writeProduct(ctx, tx, item, cover, skuUploads); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
+func writeProduct(ctx context.Context, tx *sql.Tx, item *product, cover *upload, skuUploads map[int]upload) error {
+	var err error
 	switch {
 	case item.CategoryID != 0:
 		err = tx.QueryRowContext(ctx, `SELECT name FROM categories WHERE id=?`, item.CategoryID).Scan(&item.Category)
@@ -445,7 +498,7 @@ func (data *store) saveProduct(ctx context.Context, item *product, cover *upload
 	if _, err := tx.ExecContext(ctx, `DELETE FROM images WHERE product_id=? AND position=-1`, item.ID); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 func retainImage(ctx context.Context, tx *sql.Tx, productID, imageID int64, position int) error {
@@ -505,10 +558,21 @@ func (data *store) removeCategory(ctx context.Context, id int64) error {
 	return err
 }
 
+type catalogQueries interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
 func (data *store) markets(ctx context.Context) ([]market, error) {
-	rows, err := data.db.QueryContext(ctx, `SELECT markets.id, name, platform, markets.currency, `+effectiveRateSQL+`,
+	return readMarkets(ctx, data.db, 0)
+}
+
+func readMarkets(ctx context.Context, db catalogQueries, id int64) ([]market, error) {
+	rows, err := db.QueryContext(ctx, `SELECT markets.id, name, platform, markets.currency, `+effectiveRateSQL+`,
 		freight_rate, fee_percent, fixed_fee, margin, decimals
-		FROM markets JOIN exchange_rates ON markets.currency=exchange_rates.currency ORDER BY name, platform, markets.id`)
+		FROM markets JOIN exchange_rates ON markets.currency=exchange_rates.currency
+		WHERE (? = 0 OR markets.id = ?) ORDER BY name, platform, markets.id`, id, id)
 	if err != nil {
 		return nil, err
 	}
@@ -526,7 +590,11 @@ func (data *store) markets(ctx context.Context) ([]market, error) {
 }
 
 func (data *store) saveMarket(ctx context.Context, profile *market) error {
-	err := data.db.QueryRowContext(ctx, `SELECT `+effectiveRateSQL+` FROM exchange_rates WHERE currency=?`, profile.Currency).
+	return writeMarket(ctx, data.db, profile)
+}
+
+func writeMarket(ctx context.Context, db catalogQueries, profile *market) error {
+	err := db.QueryRowContext(ctx, `SELECT `+effectiveRateSQL+` FROM exchange_rates WHERE currency=?`, profile.Currency).
 		Scan(&profile.ExchangeRate)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errMissingExchangeRate
@@ -535,11 +603,11 @@ func (data *store) saveMarket(ctx context.Context, profile *market) error {
 		return err
 	}
 	if profile.ID != 0 {
-		return changed(data.db.ExecContext(ctx, `UPDATE markets SET name=?, platform=?, currency=?,
+		return changed(db.ExecContext(ctx, `UPDATE markets SET name=?, platform=?, currency=?,
 			freight_rate=?, fee_percent=?, fixed_fee=?, margin=?, decimals=? WHERE id=?`, profile.Name, profile.Platform,
 			profile.Currency, profile.FreightRate, profile.FeePercent, profile.FixedFee, profile.Margin, profile.Decimals, profile.ID))
 	}
-	result, err := data.db.ExecContext(ctx, `INSERT INTO markets(name, platform, currency, freight_rate, fee_percent, fixed_fee, margin, decimals)
+	result, err := db.ExecContext(ctx, `INSERT INTO markets(name, platform, currency, freight_rate, fee_percent, fixed_fee, margin, decimals)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, profile.Name, profile.Platform, profile.Currency,
 		profile.FreightRate, profile.FeePercent, profile.FixedFee, profile.Margin, profile.Decimals)
 	if err != nil {
@@ -552,8 +620,12 @@ func (data *store) saveMarket(ctx context.Context, profile *market) error {
 const effectiveRateSQL = `CASE WHEN auto_sync=1 THEN COALESCE(synced_rate, manual_rate) ELSE manual_rate END`
 
 func (data *store) exchangeRates(ctx context.Context) ([]exchangeRate, error) {
-	rows, err := data.db.QueryContext(ctx, `SELECT currency, manual_rate, auto_sync, synced_rate, synced_at, attempted_at
-		FROM exchange_rates ORDER BY currency`)
+	return readExchangeRates(ctx, data.db, "")
+}
+
+func readExchangeRates(ctx context.Context, db catalogQueries, currency string) ([]exchangeRate, error) {
+	rows, err := db.QueryContext(ctx, `SELECT currency, manual_rate, auto_sync, synced_rate, synced_at, attempted_at
+		FROM exchange_rates WHERE (? = '' OR currency = ?) ORDER BY currency`, currency, currency)
 	if err != nil {
 		return nil, err
 	}
@@ -570,7 +642,11 @@ func (data *store) exchangeRates(ctx context.Context) ([]exchangeRate, error) {
 }
 
 func (data *store) saveExchangeRate(ctx context.Context, rate *exchangeRate) error {
-	return data.db.QueryRowContext(ctx, `INSERT INTO exchange_rates(currency, manual_rate, auto_sync) VALUES (?, ?, ?)
+	return writeExchangeRate(ctx, data.db, rate)
+}
+
+func writeExchangeRate(ctx context.Context, db catalogQueries, rate *exchangeRate) error {
+	return db.QueryRowContext(ctx, `INSERT INTO exchange_rates(currency, manual_rate, auto_sync) VALUES (?, ?, ?)
 		ON CONFLICT(currency) DO UPDATE SET manual_rate=excluded.manual_rate, auto_sync=excluded.auto_sync
 		RETURNING synced_rate, synced_at, attempted_at`, rate.Currency, rate.ManualRate, rate.AutoSync).
 		Scan(&rate.SyncedRate, &rate.SyncedAt, &rate.AttemptedAt)

@@ -396,10 +396,39 @@ fieldset legend { padding: 0; margin-bottom: 12px; font-size: 15px; font-weight:
 .dimensions .fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .dimensions legend { margin-bottom: 4px; font-size: 13px; }
 
+.mcp-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 4fr);
+  gap: 20px;
+  align-items: start;
+  max-width: 1080px;
+}
+.mcp-panel { min-width: 0; padding: 24px; }
+.mcp-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.mcp-state { padding: 3px 8px; border-radius: var(--radius); background: var(--raised); color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.mcp-state:is([data-source="managed"], [data-source="environment"]) { background: var(--success-soft); color: var(--success); }
+.mcp-hint { color: var(--text); overflow-wrap: anywhere; }
+.mcp-field, .mcp-secret { margin-top: 20px; }
+.mcp-field label, .mcp-secret label { display: block; margin-bottom: 6px; font-weight: 600; }
+.mcp-copy-row { display: flex; align-items: stretch; gap: 8px; }
+.mcp-copy-row input, .mcp-example textarea { min-width: 0; margin: 0; background: var(--rail); font-family: ui-monospace, "SF Mono", monospace; }
+.mcp-copy-row input { flex: 1; }
+.mcp-secret { padding-top: 16px; border-top: 1px solid var(--line); }
+.mcp-secret .mcp-copy-row { flex-wrap: wrap; }
+.mcp-secret input { flex: 1 1 120px; }
+.mcp-secret .mcp-hint { margin-top: 8px; font-size: 13px; }
+.mcp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.mcp-actions:not(:has(> :not([hidden]))) { display: none; }
+.mcp-example { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); }
+.mcp-example summary { width: fit-content; font-weight: 600; }
+.mcp-example .mcp-hint { margin-block: 8px 12px; }
+.mcp-example textarea { display: block; white-space: pre; overflow-wrap: normal; }
+
 @media (max-width: 1080px) {
   .workspace { grid-template-columns: 184px minmax(0, 1fr); }
   main { padding-inline: 24px; }
   :where(#quote-table, #market-table) table { min-width: 688px; }
+  .mcp-layout { grid-template-columns: minmax(0, 1fr); max-width: 680px; }
 }
 
 @media (max-width: 760px) {
@@ -407,7 +436,7 @@ fieldset legend { padding: 0; margin-bottom: 12px; font-size: 15px; font-weight:
   .sidebar { position: static; height: auto; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 12px 16px 8px; border: 0; border-bottom: 1px solid var(--line); }
   .sidebar .brand { margin: 0; }
   .sidebar .sidebar-action { margin-top: 0; }
-  .sidebar nav { grid-row: 2; grid-column: 1 / -1; grid-template-columns: repeat(5, minmax(max-content, 1fr)); }
+  .sidebar nav { grid-row: 2; grid-column: 1 / -1; grid-template-columns: repeat(6, minmax(max-content, 1fr)); overflow-x: auto; }
   .sidebar nav a { justify-content: center; gap: 4px; min-height: 44px; padding-inline: 4px; font-size: 13px; }
   .sidebar nav a[aria-current="page"]::before { inset: auto 16px 0; width: auto; height: 2px; }
   main { padding: 24px 16px 40px; }
@@ -446,6 +475,9 @@ fieldset legend { padding: 0; margin-bottom: 12px; font-size: 15px; font-weight:
   .surface-bar { padding-inline: 12px; }
   #products .surface-bar { flex-wrap: wrap; }
   .search { width: 100%; }
+  .mcp-panel { padding: 16px; }
+  .mcp-copy-row { flex-wrap: wrap; }
+  .mcp-copy-row input { flex-basis: 100%; }
   .catalog-empty { grid-template-columns: minmax(0, 1fr); min-height: 0; padding: 24px; }
   .catalog-empty .parcel { grid-row: 1; justify-self: start; transform: scale(.64); transform-origin: left bottom; margin-top: -28px; }
   .is-searching { gap: 0; }

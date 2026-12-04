@@ -16,7 +16,8 @@ const skuList = byId("sku-list");
 const coverUpload = byId("cover-upload");
 const quoteProduct = byId("quote-product");
 const quoteSKU = byId("quote-sku");
-const views = new Set(["products", "categories", "pricing", "markets", "rates"]);
+const views = new Set(["products", "categories", "pricing", "markets", "rates", "mcp"]);
+const mcpState = { source: "", token: "", busy: false, failed: false, sequence: 0 };
 const state = {
   products: [], categories: [], markets: [], rates: [], view: "products",
   productId: 0, categoryId: 0, marketId: 0, rateRequest: 0, syncingRates: false,
@@ -119,6 +120,9 @@ async function request(path, options = {}) {
 function showLogin() {
   state.quoteRequest++;
   state.rateRequest++;
+  Object.assign(mcpState, { source: "", token: "", busy: false, failed: false, sequence: mcpState.sequence + 1 });
+  byId("mcp-token").type = "password";
+  renderMCP();
   state.products = [];
   state.categories = [];
   state.markets = [];
@@ -185,6 +189,7 @@ function navigate(focusHeading = false) {
   notice();
   render();
   if (state.view === "rates") refreshRates();
+  if (state.view === "mcp") updateMCP();
 }
 
 function render() {
@@ -193,6 +198,86 @@ function render() {
   if (state.view === "markets") renderMarkets();
   if (state.view === "pricing") renderPricing();
   if (state.view === "rates") renderRates();
+}
+
+function renderMCP() {
+  const { source, token, busy, failed } = mcpState;
+  const managed = source === "managed";
+  const fromEnvironment = source === "environment";
+  const status = byId("mcp-state");
+  status.dataset.source = source;
+  status.textContent = source === "disabled" ? "未启用" : source ? "已启用" : failed ? "读取失败" : "读取中";
+  const descriptions = {
+    disabled: "生成一个 token 即可启用 MCP。",
+    managed: "远岸正在使用网页生成的 token。重新生成会让旧 token 立即失效。",
+    environment: "当前凭据来自服务器的 MCP_TOKEN 环境变量。请从部署配置获取或更换 token。",
+  };
+  byId("mcp-state-description").textContent = descriptions[source] || (failed ? "无法获取当前配置。" : "正在读取 MCP 状态。");
+  const generate = byId("mcp-generate");
+  generate.hidden = !source || fromEnvironment;
+  generate.disabled = busy;
+  generate.textContent = managed ? "重新生成 token" : "生成并启用";
+  byId("mcp-revoke").hidden = !managed;
+  byId("mcp-revoke").disabled = busy;
+  byId("mcp-retry").hidden = !failed;
+  byId("mcp-retry").disabled = busy;
+
+  const tokenInput = byId("mcp-token");
+  tokenInput.value = token;
+  byId("mcp-toggle-token").textContent = tokenInput.type === "password" ? "显示" : "隐藏";
+  byId("mcp-secret").hidden = !token;
+  const header = byId("mcp-header");
+  header.type = token ? tokenInput.type : "text";
+  header.value = token ? `Bearer ${token}` : "Bearer <你的 token>";
+  byId("mcp-copy-header").hidden = !token;
+}
+
+async function updateMCP(method = "GET") {
+  if (mcpState.busy) return;
+  const sequence = ++mcpState.sequence;
+  mcpState.busy = true;
+  mcpState.failed = false;
+  renderMCP();
+  try {
+    const result = await request(method === "GET" ? "/mcp/config" : "/mcp/token", { method });
+    if (sequence !== mcpState.sequence) return;
+    mcpState.source = result?.source || "disabled";
+    if (method !== "GET" || mcpState.source !== "managed") {
+      mcpState.token = result?.token || "";
+      byId("mcp-token").type = "password";
+    }
+    if (state.view === "mcp" && method !== "GET") {
+      notice(method === "POST" ? "新 token 已生效。请复制并保存。" : "token 已撤销，MCP 已关闭。");
+    }
+  } catch (error) {
+    if (sequence !== mcpState.sequence) return;
+    mcpState.failed = method === "GET";
+    if (state.view === "mcp") notice(error.message, true);
+  } finally {
+    if (sequence === mcpState.sequence) {
+      mcpState.busy = false;
+      renderMCP();
+    }
+  }
+}
+
+async function copyMCPField(field) {
+  try {
+    if (navigator.clipboard) {
+      await navigator.clipboard.writeText(field.value);
+    } else {
+      const type = field.type;
+      if (type === "password") field.type = "text";
+      field.focus();
+      field.select();
+      const copied = document.execCommand("copy");
+      if (type === "password") field.type = type;
+      if (!copied) throw new Error();
+    }
+    if (state.view === "mcp") notice("已复制到剪贴板。");
+  } catch {
+    if (state.view === "mcp") notice("无法访问剪贴板，请选中文本后手动复制。", true);
+  }
 }
 
 function renderProducts() {
@@ -893,6 +978,32 @@ byId("delete-market").addEventListener("click", () => {
     notice("市场配置已删除");
   });
 });
+
+const mcpURL = new URL("/mcp", location.origin).href;
+byId("mcp-url").value = mcpURL;
+byId("mcp-example-code").value = JSON.stringify({
+  $schema: "https://opencode.ai/config.json",
+  mcp: { servers: { farshore: {
+    type: "remote", url: mcpURL, oauth: false,
+    headers: { Authorization: "Bearer {env:FARSHORE_MCP_TOKEN}" },
+  } } },
+}, null, 2);
+byId("mcp-generate").addEventListener("click", () => {
+  if (mcpState.source === "managed" && !window.confirm("重新生成后，旧 token 将立即失效。继续吗？")) return;
+  updateMCP("POST");
+});
+byId("mcp-revoke").addEventListener("click", () => {
+  if (window.confirm("撤销 token 并关闭 MCP？使用该 token 的客户端将无法继续连接。")) updateMCP("DELETE");
+});
+byId("mcp-retry").addEventListener("click", () => updateMCP());
+byId("mcp-toggle-token").addEventListener("click", () => {
+  const field = byId("mcp-token");
+  field.type = field.type === "password" ? "text" : "password";
+  renderMCP();
+});
+for (const control of document.querySelectorAll("[data-mcp-copy]")) {
+  control.addEventListener("click", () => copyMCPField(byId(control.dataset.mcpCopy)));
+}
 
 byId("login-form").addEventListener("submit", async (event) => {
   event.preventDefault();
