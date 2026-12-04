@@ -16,7 +16,7 @@ type marketChanges struct {
 	Currency   *string  `json:"currency,omitempty" jsonschema:"Existing three-letter currency code, required on creation"`
 	Freight    *float64 `json:"freightRate,omitempty" jsonschema:"Sea freight in CNY per cubic meter, required on creation"`
 	FeePercent *float64 `json:"feePercent,omitempty" jsonschema:"Percentage of sale price, for example 12 for 12 percent"`
-	FixedFee   *float64 `json:"fixedFee,omitempty" jsonschema:"Fixed cost per unit in the market currency"`
+	FixedFee   *float64 `json:"fixedFee,omitempty" jsonschema:"Fixed cost per unit in CNY"`
 	Margin     *float64 `json:"margin,omitempty" jsonschema:"Target profit percentage of sale price"`
 	Decimals   *int     `json:"decimals,omitempty" jsonschema:"Price decimal places from 0 to 3. Defaults to 2 on creation"`
 }
@@ -29,7 +29,7 @@ type exchangeRateChanges struct {
 }
 
 func registerPricingTools(server *mcp.Server, data *store, rates *exchangeRates) {
-	addMCPTool(server, "list_markets", "List market-platform configurations and their pricing settings.", true, listMCPItems(data.markets))
+	addMCPTool(server, "list_markets", "List market-platform configurations and pricing settings. Fixed costs are in CNY. If fixedFeePending is true, the previous fixed cost is awaiting an exchange rate.", true, listMCPItems(data.markets))
 	addMCPTool(server, "save_market", "Create a market-platform configuration or update its supplied fields.", false, data.saveMCPMarket)
 	addMCPTool(server, "list_exchange_rates", "List manual and last synchronized exchange rates and timestamps by currency.", true, listMCPItems(data.exchangeRates))
 	addMCPTool(server, "save_exchange_rate", "Create a currency rate or update its manual fallback and automatic sync settings.", false, data.saveMCPExchangeRate)
@@ -58,6 +58,12 @@ func (data *store) saveMCPMarket(ctx context.Context, input marketChanges) (mark
 			return market{}, mcpStorageError(sql.ErrNoRows)
 		}
 		profile = profiles[0]
+	}
+	if input.FixedFee != nil {
+		profile.FixedFeePending = false
+	}
+	if profile.FixedFeePending && input.Currency != nil && !strings.EqualFold(strings.TrimSpace(*input.Currency), profile.Currency) {
+		return market{}, errors.New("更换币种时请填写人民币单件固定成本")
 	}
 	assignIfSet(&profile.Name, input.Name)
 	assignIfSet(&profile.Platform, input.Platform)

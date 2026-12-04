@@ -297,6 +297,7 @@ func (data *store) writeMarket(ctx *gin.Context) {
 		return
 	}
 	profile.ID = id
+	profile.FixedFeePending = false
 	if err := profile.validate(); err != nil {
 		badRequest(ctx, err)
 		return

@@ -176,7 +176,7 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	prices := send("GET", productPath+"/quotes?sku=BOX%2B1", "", nil, cookie, 200)
-	if !strings.Contains(prices.Body.String(), `"price":8.47`) || !strings.Contains(prices.Body.String(), `"price":9.13`) {
+	if !strings.Contains(prices.Body.String(), `"price":6.49`) || !strings.Contains(prices.Body.String(), `"price":7.15`) {
 		t.Fatalf("unexpected prices: %s", prices.Body)
 	}
 	overridden := send("GET", productPath+"/quotes?sku=BOX-2", "", nil, cookie, 200)
@@ -189,7 +189,7 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 		`{"name":"美国","platform":"平台","currency":"USD","freightRate":0,"feePercent":15,"fixedFee":1.5,"margin":20,"decimals":2}`,
 	), cookie, 200)
 	prices = send("GET", productPath+"/quotes?sku=BOX%2B1", "", nil, cookie, 200)
-	if !strings.Contains(prices.Body.String(), `"price":8.47`) || !strings.Contains(prices.Body.String(), `"price":7.81`) {
+	if !strings.Contains(prices.Body.String(), `"price":6.49`) || !strings.Contains(prices.Body.String(), `"price":5.83`) {
 		t.Fatalf("unexpected prices after updating one market: %s", prices.Body)
 	}
 	if providerCalls != 0 {
@@ -220,13 +220,13 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 		t.Fatalf("unexpected sync result: %s", synced.Body)
 	}
 	prices = send("GET", productPath+"/quotes?sku=BOX%2B1", "", nil, cookie, 200)
-	if !strings.Contains(prices.Body.String(), `"price":7.12`) || !strings.Contains(prices.Body.String(), `"price":7.7`) || providerCalls != 1 {
+	if !strings.Contains(prices.Body.String(), `"price":5.1`) || !strings.Contains(prices.Body.String(), `"price":5.68`) || providerCalls != 1 {
 		t.Fatalf("expected both markets to use the shared public rate: %s", prices.Body)
 	}
 	providerStatus = http.StatusServiceUnavailable
 	send("POST", "/api/exchange-rates/sync", "", nil, cookie, 502)
 	prices = send("GET", productPath+"/quotes?sku=BOX%2B1", "", nil, cookie, 200)
-	if !strings.Contains(prices.Body.String(), `"price":7.12`) || providerCalls != 2 {
+	if !strings.Contains(prices.Body.String(), `"price":5.1`) || providerCalls != 2 {
 		t.Fatalf("expected the previous public rate during the outage: %s", prices.Body)
 	}
 
@@ -257,7 +257,7 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	prices = send("GET", productPath+"/quotes?sku=BOX%2B1", "", nil, nil, 200)
-	if !strings.Contains(prices.Body.String(), `"price":7.12`) || strings.Count(prices.Body.String(), `"exchangeRate":8`) != 2 || providerCalls != 2 {
+	if !strings.Contains(prices.Body.String(), `"price":5.1`) || strings.Count(prices.Body.String(), `"exchangeRate":8`) != 2 || providerCalls != 2 {
 		t.Fatalf("expected the last successful rate to persist across restarts: %s", prices.Body)
 	}
 	send("PUT", "/api/exchange-rates/USD", "application/json", strings.NewReader(`{"manualRate":7,"autoSync":false}`), nil, 200)
