@@ -151,6 +151,10 @@ type market struct {
 }
 
 func (profile *market) validate() error {
+	return profile.validatePricing(true)
+}
+
+func (profile *market) validatePricing(requireFreight bool) error {
 	profile.Name = strings.TrimSpace(profile.Name)
 	profile.Platform = strings.TrimSpace(profile.Platform)
 	profile.Currency = strings.ToUpper(strings.TrimSpace(profile.Currency))
@@ -161,7 +165,8 @@ func (profile *market) validate() error {
 		profile.Decimals < 0 || profile.Decimals > 3 {
 		return errors.New("请检查币种、固定成本和金额小数位")
 	}
-	if profile.FreightRate == nil || !between(*profile.FreightRate, 0, 100000000) {
+	if (requireFreight && profile.FreightRate == nil) ||
+		(profile.FreightRate != nil && !between(*profile.FreightRate, 0, 100000000)) {
 		return errors.New("请输入有效的海运费（CNY/m³）")
 	}
 	if !between(profile.FeePercent, 0, 99.99) || !between(profile.Margin, 0, 99.99) ||

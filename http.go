@@ -21,7 +21,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func newRouter(data *store, gate *access, rates *exchangeRates) (*gin.Engine, error) {
+func newRouter(data *store, gate *access, rates *exchangeRates, mcpToken string) (*gin.Engine, error) {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
 	if err := router.SetTrustedProxies(nil); err != nil {
@@ -70,6 +70,7 @@ func newRouter(data *store, gate *access, rates *exchangeRates) (*gin.Engine, er
 	private.GET("/exchange-rates", data.listExchangeRates)
 	private.PUT("/exchange-rates/:currency", data.writeExchangeRate)
 	private.POST("/exchange-rates/sync", rates.syncExchangeRates)
+	registerMCP(router, private, data, rates, mcpToken)
 	return router, nil
 }
 
@@ -369,39 +370,12 @@ func (data *store) productQuotes(ctx *gin.Context) {
 	if !ok {
 		return
 	}
-	request := ctx.Request.Context()
-	items, err := data.products(request, id)
+	result, err := data.quotesForSKU(ctx.Request.Context(), id, ctx.Query("sku"))
 	if err != nil {
 		storageError(ctx, err)
 		return
 	}
-	if len(items) == 0 {
-		storageError(ctx, sql.ErrNoRows)
-		return
-	}
-	item := items[0]
-	code := ctx.Query("sku")
-	for _, entry := range item.SKUs {
-		if entry.Code == code {
-			profiles, err := data.markets(request)
-			if err != nil {
-				storageError(ctx, err)
-				return
-			}
-			logistics := entry.Overrides.apply(item.Logistics)
-			volume := cartonVolume(logistics.Carton)
-			quotes := make([]quote, 0, len(profiles))
-			for _, profile := range profiles {
-				quotes = append(quotes, calculateQuote(entry.Cost, logistics.UnitsPerCarton, volume, profile))
-			}
-			ctx.JSON(http.StatusOK, gin.H{
-				"cartonCbm": floatValue(volume), "unitsPerCarton": logistics.UnitsPerCarton,
-				"purchaseCost": entry.Cost, "quotes": quotes,
-			})
-			return
-		}
-	}
-	storageError(ctx, sql.ErrNoRows)
+	ctx.JSON(http.StatusOK, result)
 }
 
 func readJSON(ctx *gin.Context, target any) error {

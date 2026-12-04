@@ -22,6 +22,7 @@ CGO_ENABLED=0 go build -o farshore .
 | `ADDR` | `127.0.0.1:8080` | HTTP 监听地址 |
 | `DB_PATH` | `data/farshore.sqlite` | SQLite 文件位置，相对路径以启动目录为准 |
 | `ACCESS_CODE` | 空 | 设置后须输入访问码，留空即可直接使用 |
+| `MCP_TOKEN` | 空 | 设置后使用该 Bearer Token，优先于网页生成的 token |
 | `COOKIE_SECURE` | 空 | 经 HTTPS 反向代理访问时设为 `true`，并保留原始 `Host` |
 
 ```sh
@@ -29,6 +30,36 @@ ACCESS_CODE='替换为你自己的访问码' ./farshore
 ```
 
 登录有效期为 12 小时，重启应用后需要重新登录。停止应用后可复制 `DB_PATH` 对应的数据库文件进行备份，图片也包含在其中。
+
+## 通过 MCP 管理 Farshore
+
+在工作台打开「MCP 配置」，点击「生成并启用」，然后复制 token 并按页面说明配置客户端。远岸只保存 token 的校验摘要，生成时请及时保存原值。重新生成会让旧 token 失效，撤销则关闭 `/mcp`。远程部署时请设置 `ACCESS_CODE`，以保护工作台和凭据管理页面。
+
+也可以在部署时通过 `MCP_TOKEN` 管理凭据。设置后网页会显示启用状态，凭据的更换由部署配置负责：
+
+```sh
+export MCP_TOKEN="$(openssl rand -hex 32)"
+go run .
+```
+
+在支持自定义请求头的 MCP 客户端中新增连接，传输类型选择 **Streamable HTTP**，地址填 `http://127.0.0.1:8080/mcp`，请求头填 `Authorization: Bearer <MCP_TOKEN 的实际值>`。连接远程部署时，使用部署的 HTTPS 地址，并让反向代理转发 `Authorization` 请求头。如果代理通过回环地址连接 Farshore，请为 `/mcp` 使用回环地址作为上游 `Host`，例如 `127.0.0.1:8080`。`ACCESS_CODE` 仍用于网页登录。
+
+| 管理对象 | MCP 工具 |
+| --- | --- |
+| 商品与 SKU | `search_products`、`get_product`、`create_product`、`update_product`、`add_sku`、`update_sku` |
+| 分类 | `list_categories`、`save_category` |
+| 市场与平台 | `list_markets`、`save_market` |
+| 汇率与报价 | `list_exchange_rates`、`save_exchange_rate`、`sync_exchange_rates`、`quote_sku` |
+
+连接后，可以对 agent 说「找到 SKU `BOX-S`，把它的单件采购成本改成 35 元，再算出各市场的建议售价」。对应的调用参数如下，`productId` 可从搜索结果获取：
+
+```text
+search_products {"query":"BOX-S"}
+update_sku {"productId":123,"skuCode":"BOX-S","cost":35}
+quote_sku {"productId":123,"skuCode":"BOX-S"}
+```
+
+更新时省略的字段会保留。用 `update_product` 将 `categoryId` 设为 `0` 可取消分类。用 `update_sku` 的 `clearOverrides` 指定要恢复继承的物流字段，例如 `["weight", "unitsPerCarton"]`。图片上传与记录删除通过网页操作。
 
 ## 商品与定价
 

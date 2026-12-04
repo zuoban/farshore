@@ -15,6 +15,7 @@
     <symbol id="icon-tag" viewBox="0 0 24 24"><path d="M20 3h-7L3 13a2 2 0 0 0 0 2.8l5.2 5.2a2 2 0 0 0 2.8 0L21 11V4a1 1 0 0 0-1-1z"/><circle cx="16.5" cy="7.5" r="1"/></symbol>
     <symbol id="icon-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
     <symbol id="icon-rates" viewBox="0 0 24 24"><path d="M4 8h16l-4-4M20 16H4l4 4"/></symbol>
+    <symbol id="icon-connect" viewBox="0 0 24 24"><path d="M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-12 0V8Zm6 9v4"/></symbol>
     <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
     <symbol id="icon-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
     <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
@@ -46,6 +47,7 @@
         <a href="#pricing" data-view="pricing"><svg class="icon" aria-hidden="true"><use href="#icon-tag"/></svg>商品定价</a>
         <a href="#markets" data-view="markets"><svg class="icon" aria-hidden="true"><use href="#icon-globe"/></svg>市场与平台</a>
         <a href="#rates" data-view="rates"><svg class="icon" aria-hidden="true"><use href="#icon-rates"/></svg>汇率</a>
+        <a href="#mcp" data-view="mcp"><svg class="icon" aria-hidden="true"><use href="#icon-connect"/></svg>MCP 配置</a>
       </nav>
       <button id="logout" class="button sidebar-action" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#icon-logout"/></svg>退出工作台</button>
     </aside>
@@ -183,6 +185,58 @@
               <tbody id="rate-rows" role="rowgroup"></tbody>
             </table>
           </div>
+        </div>
+      </section>
+      <section id="mcp" class="view" aria-labelledby="mcp-title" hidden>
+        <header class="page-header">
+          <div><h1 id="mcp-title" tabindex="-1">MCP 配置</h1><p>连接 Agent，让它查询和维护远岸里的商品、市场与汇率。</p></div>
+        </header>
+        <div class="mcp-layout">
+          <section class="surface mcp-panel" aria-labelledby="mcp-access-title">
+            <div class="mcp-panel-head">
+              <h2 id="mcp-access-title">访问凭据</h2>
+              <span id="mcp-state" class="mcp-state">读取中</span>
+            </div>
+            <p id="mcp-state-description" class="mcp-hint">正在读取 MCP 状态。</p>
+            <div id="mcp-secret" class="mcp-secret" hidden>
+              <label for="mcp-token">新 token</label>
+              <div class="mcp-copy-row">
+                <input id="mcp-token" type="password" readonly autocomplete="off" spellcheck="false" aria-describedby="mcp-secret-hint">
+                <button id="mcp-toggle-token" type="button" class="button text-button" aria-controls="mcp-token">显示</button>
+                <button type="button" class="button secondary" data-mcp-copy="mcp-token">复制 token</button>
+              </div>
+              <p id="mcp-secret-hint" class="mcp-hint">请现在保存。刷新页面后需重新生成才能取得新的 token。</p>
+            </div>
+            <div class="mcp-actions">
+              <button id="mcp-generate" type="button" class="button primary" hidden>生成并启用</button>
+              <button id="mcp-revoke" type="button" class="button danger" hidden>撤销 token</button>
+              <button id="mcp-retry" type="button" class="button secondary" hidden>重新读取状态</button>
+            </div>
+          </section>
+          <section class="surface mcp-panel" aria-labelledby="mcp-client-title">
+            <div class="mcp-panel-head"><h2 id="mcp-client-title">连接客户端</h2></div>
+            <p class="mcp-hint">在 MCP 客户端添加远程服务器，选择 <strong>Streamable HTTP</strong>，填入以下地址和请求头。</p>
+            <div class="mcp-field">
+              <label for="mcp-url">服务器地址</label>
+              <div class="mcp-copy-row">
+                <input id="mcp-url" type="text" readonly spellcheck="false">
+                <button type="button" class="button secondary" data-mcp-copy="mcp-url">复制地址</button>
+              </div>
+            </div>
+            <div class="mcp-field">
+              <label for="mcp-header">Authorization 请求头的值</label>
+              <div class="mcp-copy-row">
+                <input id="mcp-header" type="text" value="Bearer &lt;你的 token&gt;" readonly spellcheck="false">
+                <button id="mcp-copy-header" type="button" class="button secondary" data-mcp-copy="mcp-header" hidden>复制请求头的值</button>
+              </div>
+            </div>
+            <details class="mcp-example">
+              <summary>OpenCode 配置示例</summary>
+              <p class="mcp-hint">把这段配置合并到 <code>opencode.jsonc</code>，并为运行 OpenCode 的进程设置 <code>FARSHORE_MCP_TOKEN</code>。</p>
+              <textarea id="mcp-example-code" rows="12" readonly spellcheck="false" aria-label="OpenCode JSON 配置示例"></textarea>
+              <div class="mcp-actions"><button type="button" class="button secondary" data-mcp-copy="mcp-example-code">复制 JSON</button></div>
+            </details>
+          </section>
         </div>
       </section>
     </main>

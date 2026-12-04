@@ -37,7 +37,7 @@ func run() error {
 	defer data.db.Close()
 
 	rates := &exchangeRates{data: data, client: &http.Client{Timeout: 5 * time.Second}}
-	handler, err := newRouter(data, newAccess(os.Getenv("ACCESS_CODE"), os.Getenv("COOKIE_SECURE") == "true"), rates)
+	handler, err := newRouter(data, newAccess(os.Getenv("ACCESS_CODE"), os.Getenv("COOKIE_SECURE") == "true"), rates, os.Getenv("MCP_TOKEN"))
 	if err != nil {
 		return err
 	}
