@@ -6,6 +6,28 @@ import (
 	"testing"
 )
 
+func TestMigrateMarketDiscount(t *testing.T) {
+	data, err := openStore(filepath.Join(t.TempDir(), "legacy.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { data.db.Close() })
+	profile := market{Name: "美国", Platform: "商店", Currency: "CNY"}
+	if err := data.saveMarket(t.Context(), &profile); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := data.db.Exec(`ALTER TABLE markets DROP COLUMN discount_percent`); err != nil {
+		t.Fatal(err)
+	}
+	if err := initializeStore(data.db); err != nil {
+		t.Fatal(err)
+	}
+	profiles, err := data.markets(t.Context())
+	if err != nil || len(profiles) != 1 || profiles[0].ID != profile.ID || profiles[0].DiscountPercent != 0 {
+		t.Fatalf("expected the existing market to default to zero discount: %+v, %v", profiles, err)
+	}
+}
+
 func TestMigrateMarketFixedFee(t *testing.T) {
 	data, err := openStore(filepath.Join(t.TempDir(), "legacy.sqlite"))
 	if err != nil {

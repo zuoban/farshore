@@ -10,15 +10,16 @@ import (
 )
 
 type marketChanges struct {
-	MarketID   int64    `json:"marketId,omitempty" jsonschema:"Omit to create a market-platform configuration. Supply an ID to update it"`
-	Name       *string  `json:"name,omitempty" jsonschema:"Market name, required on creation"`
-	Platform   *string  `json:"platform,omitempty" jsonschema:"Platform name, required on creation"`
-	Currency   *string  `json:"currency,omitempty" jsonschema:"Existing three-letter currency code, required on creation"`
-	Freight    *float64 `json:"freightRate,omitempty" jsonschema:"Sea freight in CNY per cubic meter, required on creation"`
-	FeePercent *float64 `json:"feePercent,omitempty" jsonschema:"Percentage of sale price, for example 12 for 12 percent"`
-	FixedFee   *float64 `json:"fixedFee,omitempty" jsonschema:"Fixed cost per unit in CNY"`
-	Margin     *float64 `json:"margin,omitempty" jsonschema:"Target profit percentage of sale price"`
-	Decimals   *int     `json:"decimals,omitempty" jsonschema:"Price decimal places from 0 to 3. Defaults to 2 on creation"`
+	MarketID        int64    `json:"marketId,omitempty" jsonschema:"Omit to create a market-platform configuration. Supply an ID to update it"`
+	Name            *string  `json:"name,omitempty" jsonschema:"Market name, required on creation"`
+	Platform        *string  `json:"platform,omitempty" jsonschema:"Platform name, required on creation"`
+	Currency        *string  `json:"currency,omitempty" jsonschema:"Existing three-letter currency code, required on creation"`
+	Freight         *float64 `json:"freightRate,omitempty" jsonschema:"Sea freight in CNY per cubic meter, required on creation"`
+	FeePercent      *float64 `json:"feePercent,omitempty" jsonschema:"Percentage of the discounted sale price, for example 12 for 12 percent"`
+	DiscountPercent *float64 `json:"discountPercent,omitempty" jsonschema:"Fixed platform discount from 0 to 99.99 percent off the list price. For example, 10 means customers pay 90 percent. Defaults to 0 on creation"`
+	FixedFee        *float64 `json:"fixedFee,omitempty" jsonschema:"Fixed cost per unit in CNY"`
+	Margin          *float64 `json:"margin,omitempty" jsonschema:"Target profit percentage of the discounted sale price"`
+	Decimals        *int     `json:"decimals,omitempty" jsonschema:"Price decimal places from 0 to 3. Defaults to 2 on creation"`
 }
 
 type exchangeRateChanges struct {
@@ -69,6 +70,7 @@ func (data *store) saveMCPMarket(ctx context.Context, input marketChanges) (mark
 	assignIfSet(&profile.Platform, input.Platform)
 	assignIfSet(&profile.Currency, input.Currency)
 	assignIfSet(&profile.FeePercent, input.FeePercent)
+	assignIfSet(&profile.DiscountPercent, input.DiscountPercent)
 	assignIfSet(&profile.FixedFee, input.FixedFee)
 	assignIfSet(&profile.Margin, input.Margin)
 	assignIfSet(&profile.Decimals, input.Decimals)

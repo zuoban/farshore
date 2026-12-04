@@ -153,9 +153,9 @@ func TestMCPManagement(t *testing.T) {
 		t.Fatalf("unexpected synced rates: %+v", rateList)
 	}
 	var profile market
-	call("save_market", map[string]any{"name": "US", "platform": "Shop", "currency": "USD", "freightRate": 250}, &profile)
+	call("save_market", map[string]any{"name": "US", "platform": "Shop", "currency": "USD", "freightRate": 250, "discountPercent": 10}, &profile)
 	call("save_market", map[string]any{"marketId": profile.ID, "feePercent": 10, "margin": 15}, &profile)
-	if profile.FeePercent != 10 || profile.FreightRate == nil || *profile.FreightRate != 250 {
+	if profile.FeePercent != 10 || profile.DiscountPercent != 10 || profile.FreightRate == nil || *profile.FreightRate != 250 {
 		t.Fatalf("unexpected market: %+v", profile)
 	}
 	var markets mcpItems[market]

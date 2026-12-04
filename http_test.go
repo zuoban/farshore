@@ -168,15 +168,18 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	send("POST", "/api/markets", "application/json", strings.NewReader(
 		createMarket,
 	), cookie, 201)
+	send("POST", "/api/markets", "application/json", strings.NewReader(
+		`{"name":"美国","platform":"平台","currency":"USD","freightRate":0,"discountPercent":100,"decimals":2}`,
+	), cookie, 400)
 	second := send("POST", "/api/markets", "application/json", strings.NewReader(
-		`{"name":"美国","platform":"平台","currency":"USD","freightRate":1000,"feePercent":15,"fixedFee":1.5,"margin":20,"decimals":2}`,
+		`{"name":"美国","platform":"平台","currency":"USD","freightRate":1000,"feePercent":15,"discountPercent":10,"fixedFee":1.5,"margin":20,"decimals":2}`,
 	), cookie, 201)
 	var profile market
 	if err := json.Unmarshal(second.Body.Bytes(), &profile); err != nil {
 		t.Fatal(err)
 	}
 	prices := send("GET", productPath+"/quotes?sku=BOX%2B1", "", nil, cookie, 200)
-	if !strings.Contains(prices.Body.String(), `"price":6.49`) || !strings.Contains(prices.Body.String(), `"price":7.15`) {
+	if !strings.Contains(prices.Body.String(), `"price":6.49`) || !strings.Contains(prices.Body.String(), `"price":7.95,"discountedPrice":7.16`) {
 		t.Fatalf("unexpected prices: %s", prices.Body)
 	}
 	overridden := send("GET", productPath+"/quotes?sku=BOX-2", "", nil, cookie, 200)
@@ -186,7 +189,7 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 		t.Fatalf("expected a carton override and inherited carton count: %s", overridden.Body)
 	}
 	send("PUT", "/api/markets/"+strconv.FormatInt(profile.ID, 10), "application/json", strings.NewReader(
-		`{"name":"美国","platform":"平台","currency":"USD","freightRate":0,"feePercent":15,"fixedFee":1.5,"margin":20,"decimals":2}`,
+		`{"name":"美国","platform":"平台","currency":"USD","freightRate":0,"feePercent":15,"discountPercent":0,"fixedFee":1.5,"margin":20,"decimals":2}`,
 	), cookie, 200)
 	prices = send("GET", productPath+"/quotes?sku=BOX%2B1", "", nil, cookie, 200)
 	if !strings.Contains(prices.Body.String(), `"price":6.49`) || !strings.Contains(prices.Body.String(), `"price":5.83`) {
