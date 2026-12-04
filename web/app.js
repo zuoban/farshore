@@ -3,7 +3,6 @@
 const byId = (id) => document.getElementById(id);
 const workspace = byId("workspace");
 const loginView = byId("login-view");
-const productDialog = byId("product-dialog");
 const categoryDialog = byId("category-dialog");
 const marketDialog = byId("market-dialog");
 const rateDialog = byId("rate-dialog");
@@ -11,21 +10,23 @@ const productForm = byId("product-form");
 const categoryForm = byId("category-form");
 const marketForm = byId("market-form");
 const rateForm = byId("rate-form");
-const dialogs = [productDialog, categoryDialog, marketDialog, rateDialog];
+const dialogs = [categoryDialog, marketDialog, rateDialog];
 const dialogDrafts = new WeakMap();
 const unsavedDrafts = new Map();
 let draftDatabase;
 let dialogOpenRequest = 0;
+let productEditor;
+let productMutation;
 const syncRates = byId("sync-rates");
 const skuTable = byId("sku-table");
 const coverUpload = byId("cover-upload");
 const quoteProduct = byId("quote-product");
 const quoteSKU = byId("quote-sku");
-const views = new Set(["products", "categories", "pricing", "markets", "rates", "mcp"]);
+const views = new Set(["products", "product-editor", "categories", "pricing", "markets", "rates", "mcp"]);
 const mcpState = { source: "", token: "", busy: false, failed: false, sequence: 0 };
 const state = {
   products: [], categories: [], markets: [], rates: [], view: "products",
-  productId: 0, categoryId: 0, marketId: 0, rateRequest: 0, syncingRates: false,
+  categoryId: 0, marketId: 0, rateRequest: 0, syncingRates: false,
   productImages: new Map(), selectedProduct: 0, selectedSKU: "", quoteRequest: 0,
 };
 const numbers = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 8 });
@@ -125,6 +126,7 @@ async function request(path, options = {}) {
 async function showLogin() {
   dialogOpenRequest++;
   workspace.hidden = true;
+  closeProductEditor();
   await Promise.all(dialogs.map((dialog) => closeDialog(dialog)));
   state.quoteRequest++;
   state.rateRequest++;
@@ -177,10 +179,15 @@ async function start() {
 
 function navigate(focusHeading = false) {
   const hash = location.hash.slice(1);
-  state.view = views.has(hash) ? hash : "products";
+  const productRoute = hash.match(/^products\/(?:new(\?from=pricing)?|([1-9]\d*)\/edit)$/);
+  closeProductEditor();
+  state.view = productRoute ? "product-editor" : views.has(hash) && hash !== "product-editor" ? hash : "products";
+  notice();
+  if (productRoute) openProductEditor(hash, Number(productRoute[2]) || 0, Boolean(productRoute[1]));
   for (const view of views) byId(view).hidden = view !== state.view;
+  const navView = productRoute ? "products" : state.view;
   for (const link of document.querySelectorAll("[data-view]")) {
-    if (link.dataset.view === state.view) link.setAttribute("aria-current", "page");
+    if (link.dataset.view === navView) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
   const heading = byId(`${state.view}-title`);
@@ -189,7 +196,6 @@ function navigate(focusHeading = false) {
     heading.focus({ preventScroll: true });
     window.scrollTo(0, 0);
   }
-  notice();
   render();
   if (state.view === "markets") refreshPendingFixedFees();
   if (state.view === "rates") refreshRates();
@@ -317,7 +323,8 @@ function renderProducts() {
     updated.dateTime = new Date(item.updatedAt).toISOString();
     cell(row, updated);
     const actions = row.insertCell();
-    const edit = button("编辑", "edit-product", item.id);
+    const edit = node("a", "编辑", "button text-button");
+    edit.href = `#products/${item.id}/edit`;
     const quote = button("定价", "quote-product", item.id);
     edit.setAttribute("aria-label", `编辑 ${item.name}`);
     quote.setAttribute("aria-label", `查看 ${item.name} 的定价`);
@@ -527,12 +534,10 @@ async function loadQuotes(id, code, refresh = false) {
 }
 
 function prepareProduct(item, draft) {
-  state.productId = item?.id || 0;
   productForm.reset();
   clearImages();
   for (const block of [...skuTable.tBodies]) block.remove();
   message(byId("product-error"));
-  byId("product-dialog-title").textContent = item ? "编辑商品" : "新建商品";
   byId("delete-product").hidden = !item;
   const categories = productForm.elements.categoryId;
   categories.replaceChildren(new Option("未分类", 0), ...state.categories.map((entry) => new Option(entry.name, entry.id)));
@@ -675,7 +680,7 @@ function mountImageUpload(upload) {
   });
   remove.addEventListener("click", () => {
     setProductImage(upload);
-    markDraftDirty(productDialog);
+    markProductDraftDirty();
     picker.focus();
   });
   for (const type of ["dragenter", "dragover"]) {
@@ -707,7 +712,7 @@ function selectProductImage(upload, files) {
     return;
   }
   setProductImage(upload, { file, url: URL.createObjectURL(file) });
-  markDraftDirty(productDialog);
+  markProductDraftDirty();
 }
 
 function prepareMarket(profile) {
@@ -865,17 +870,83 @@ function restoreDraftImage(upload, image) {
   setProductImage(upload, { ...image, url });
 }
 
-function readDialogDraft(dialog) {
-  const draft = { fields: readDraftFields(dialog, "[name]") };
-  if (dialog === productDialog) {
-    draft.cover = readDraftImage(coverUpload);
-    draft.logistics = readDraftFields(byId("spu-logistics"), "[data-logistics]");
-    draft.skus = Array.from(skuTable.tBodies, (block) => ({
+function readProductDraft() {
+  return {
+    fields: readDraftFields(productForm, "[name]"),
+    cover: readDraftImage(coverUpload),
+    logistics: readDraftFields(byId("spu-logistics"), "[data-logistics]"),
+    skus: Array.from(skuTable.tBodies, (block) => ({
       fields: readDraftFields(block, "[data-sku], [data-logistics]"),
       image: readDraftImage(block.querySelector("[data-image-upload]")),
-    }));
+    })),
+  };
+}
+
+async function openProductEditor(hash, id, fromPricing) {
+  const returnHref = fromPricing ? "#pricing" : "#products";
+  const editor = { hash, id, returnHref, key: `product-dialog:${id || "new"}`, timer: null };
+  productEditor = editor;
+  const back = byId("product-back");
+  back.href = byId("product-cancel").href = returnHref;
+  back.querySelector("span").textContent = fromPricing ? "返回商品定价" : "返回商品档案";
+  byId("product-editor-title").textContent = id ? "编辑商品" : "新建商品";
+  const status = byId("product-editor-status");
+  status.classList.remove("error");
+  message(status, "正在加载商品表单…");
+  productForm.hidden = true;
+
+  await productMutation;
+  const draft = unsavedDrafts.has(editor.key) ? unsavedDrafts.get(editor.key) :
+    await draftRequest("get", editor.key).catch(() => undefined);
+  if (editor !== productEditor) return;
+  const item = state.products.find((product) => product.id === id);
+  if (id && !item) {
+    status.classList.add("error");
+    message(status, "找不到该商品，可能已被删除。");
+    return;
   }
-  return draft;
+  prepareProduct(item, draft);
+  restoreDraftFields(productForm, "[name]", draft?.fields);
+  message(status);
+  productForm.hidden = false;
+}
+
+function markProductDraftDirty() {
+  const editor = productEditor;
+  if (!editor || productForm.hidden) return;
+  clearTimeout(editor.timer);
+  editor.timer = setTimeout(flushProductDraft, 300);
+}
+
+function flushProductDraft() {
+  const editor = productEditor;
+  if (!editor || editor.timer === null) return;
+  clearTimeout(editor.timer);
+  editor.timer = null;
+  writeProductDraft(editor.key, readProductDraft());
+}
+
+async function writeProductDraft(key, value) {
+  // Keep the latest value available while IndexedDB commits, including on immediate re-entry.
+  unsavedDrafts.set(key, value);
+  try {
+    await draftRequest(value === undefined ? "delete" : "put", key, value);
+    if (unsavedDrafts.get(key) === value) unsavedDrafts.delete(key);
+    return true;
+  } catch {
+    if (value !== undefined && unsavedDrafts.get(key) === value && productEditor?.key === key && !workspace.hidden) {
+      notice("草稿暂存在当前页面，无法保存到浏览器", true);
+    }
+    return false;
+  }
+}
+
+function closeProductEditor() {
+  if (!productEditor) return;
+  flushProductDraft();
+  productEditor = undefined;
+  productForm.hidden = true;
+  clearImages();
 }
 
 async function openDialog(dialog, prepare, item) {
@@ -907,14 +978,13 @@ function closeDialog(dialog, { discardDraft = false } = {}) {
     dialogDrafts.delete(dialog);
     dialog.inert = false;
     dialog.close();
-    if (dialog === productDialog) clearImages();
   };
   if (!draft || (!discardDraft && !draft.dirty)) {
     close();
     return;
   }
 
-  const value = discardDraft ? undefined : readDialogDraft(dialog);
+  const value = discardDraft ? undefined : { fields: readDraftFields(dialog, "[name]") };
   dialog.inert = true;
   draft.closing = draftRequest(discardDraft ? "delete" : "put", draft.key, value)
     .then(() => unsavedDrafts.delete(draft.key))
@@ -926,7 +996,7 @@ function closeDialog(dialog, { discardDraft = false } = {}) {
   return draft.closing;
 }
 
-async function submitDialog(form, errorElement, handler) {
+async function submitForm(form, errorElement, handler) {
   if (form.dataset.busy) return;
   form.dataset.busy = "true";
   const buttons = Array.from(form.querySelectorAll("button:not(:disabled)"));
@@ -969,8 +1039,6 @@ document.addEventListener("click", (event) => {
   }
   const id = Number(target.dataset.id);
   switch (target.dataset.action) {
-    case "new-product": openDialog(productDialog, prepareProduct); break;
-    case "edit-product": openDialog(productDialog, prepareProduct, state.products.find((item) => item.id === id)); break;
     case "new-category": openDialog(categoryDialog, prepareCategory); break;
     case "edit-category": openDialog(categoryDialog, prepareCategory, state.categories.find((item) => item.id === id)); break;
     case "new-market": openDialog(marketDialog, prepareMarket); break;
@@ -996,7 +1064,7 @@ for (const dialog of dialogs) {
 byId("add-sku").addEventListener("click", () => {
   const block = addSKU();
   if (!block) return;
-  markDraftDirty(productDialog);
+  markProductDraftDirty();
   block.querySelector('[data-sku="code"]').focus();
 });
 skuTable.addEventListener("click", (event) => {
@@ -1011,8 +1079,14 @@ skuTable.addEventListener("click", (event) => {
   setProductImage(block.querySelector("[data-image-upload]"));
   block.remove();
   updateSKULabels();
-  markDraftDirty(productDialog);
+  markProductDraftDirty();
   byId("add-sku").focus();
+});
+
+productForm.addEventListener("input", markProductDraftDirty);
+window.addEventListener("pagehide", flushProductDraft);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) flushProductDraft();
 });
 
 productForm.addEventListener("invalid", (event) => {
@@ -1029,30 +1103,55 @@ function imageError(file) {
 
 for (const type of ["dragover", "drop"]) {
   document.addEventListener(type, (event) => {
-    if (event.defaultPrevented || !productDialog.open || !isFileDrag(event)) return;
+    if (event.defaultPrevented || !productEditor || productForm.hidden || !isFileDrag(event)) return;
     event.preventDefault();
     if (event.type === "dragover") event.dataTransfer.dropEffect = "none";
   });
 }
 
+function mutateProduct(mutation, success, selectForPricing = false) {
+  const editor = productEditor;
+  if (!editor || productMutation) return;
+  const sections = productForm.querySelector(".product-form-sections");
+  productMutation = submitForm(productForm, byId("product-error"), async () => {
+    const pending = mutation(editor.id);
+    sections.inert = true;
+    const item = await pending;
+    if (item) state.products = upsert(state.products, item, productSort);
+    else state.products = state.products.filter((product) => product.id !== editor.id);
+    if (editor === productEditor) {
+      clearTimeout(editor.timer);
+      editor.timer = null;
+    }
+    const draftCleared = await writeProductDraft(editor.key);
+    if (workspace.hidden) return;
+    if (editor === productEditor && location.hash === `#${editor.hash}`) {
+      if (selectForPricing && editor.returnHref === "#pricing") {
+        state.selectedProduct = item.id;
+        state.selectedSKU = "";
+      }
+      history.replaceState(null, "", editor.returnHref);
+      navigate(true);
+      notice(draftCleared ? success : `${success}，但无法清除此浏览器中的表单草稿`, !draftCleared);
+    } else {
+      render();
+    }
+  }).finally(() => {
+    sections.inert = false;
+    productMutation = undefined;
+  });
+}
+
 productForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  submitDialog(productForm, byId("product-error"), async () => {
-    const id = state.productId;
-    const item = await request(id ? `/products/${id}` : "/products", {
-      method: id ? "PUT" : "POST", body: productPayload(),
-    });
-    state.products = upsert(state.products, item, productSort);
-    if (state.view === "pricing" && !id) state.selectedProduct = item.id;
-    await closeDialog(productDialog, { discardDraft: true });
-    render();
-    notice("商品已保存");
-  });
+  mutateProduct((id) => request(id ? `/products/${id}` : "/products", {
+    method: id ? "PUT" : "POST", body: productPayload(),
+  }), "商品已保存", true);
 });
 
 categoryForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  submitDialog(categoryForm, byId("category-error"), async () => {
+  submitForm(categoryForm, byId("category-error"), async () => {
     const id = state.categoryId;
     const item = await request(id ? `/categories/${id}` : "/categories", {
       method: id ? "PUT" : "POST", body: { name: categoryForm.elements.name.value },
@@ -1072,7 +1171,7 @@ rateForm.elements.autoSync.addEventListener("change", syncRateFields);
 
 rateForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  submitDialog(rateForm, byId("rate-error"), async () => {
+  submitForm(rateForm, byId("rate-error"), async () => {
     const { currency, manualRate, autoSync } = rateForm.elements;
     const code = currency.value.trim().toUpperCase();
     if (!currency.readOnly && state.rates.some((rate) => rate.currency === code)) {
@@ -1117,7 +1216,7 @@ syncRates.addEventListener("click", async () => {
 
 marketForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  submitDialog(marketForm, byId("market-error"), async () => {
+  submitForm(marketForm, byId("market-error"), async () => {
     const id = state.marketId;
     const profile = await request(id ? `/markets/${id}` : "/markets", {
       method: id ? "PUT" : "POST", body: marketPayload(),
@@ -1130,21 +1229,15 @@ marketForm.addEventListener("submit", (event) => {
 });
 
 byId("delete-product").addEventListener("click", () => {
-  const item = state.products.find((product) => product.id === state.productId);
+  const item = state.products.find((product) => product.id === productEditor?.id);
   if (!item || !window.confirm(`删除「${item.name}」及其 SKU 和图片？此操作无法撤销。`)) return;
-  submitDialog(productForm, byId("product-error"), async () => {
-    await request(`/products/${item.id}`, { method: "DELETE" });
-    state.products = state.products.filter((product) => product.id !== item.id);
-    await closeDialog(productDialog, { discardDraft: true });
-    render();
-    notice("商品已删除");
-  });
+  mutateProduct((id) => request(`/products/${id}`, { method: "DELETE" }), "商品已删除");
 });
 
 byId("delete-category").addEventListener("click", () => {
   const item = state.categories.find((entry) => entry.id === state.categoryId);
   if (!item || !window.confirm(`删除分类「${item.name}」？`)) return;
-  submitDialog(categoryForm, byId("category-error"), async () => {
+  submitForm(categoryForm, byId("category-error"), async () => {
     await request(`/categories/${item.id}`, { method: "DELETE" });
     state.categories = state.categories.filter((entry) => entry.id !== item.id);
     await closeDialog(categoryDialog, { discardDraft: true });
@@ -1156,7 +1249,7 @@ byId("delete-category").addEventListener("click", () => {
 byId("delete-market").addEventListener("click", () => {
   const profile = state.markets.find((market) => market.id === state.marketId);
   if (!profile || !window.confirm(`删除「${profile.name} / ${profile.platform}」的定价配置？`)) return;
-  submitDialog(marketForm, byId("market-error"), async () => {
+  submitForm(marketForm, byId("market-error"), async () => {
     await request(`/markets/${profile.id}`, { method: "DELETE" });
     state.markets = state.markets.filter((market) => market.id !== profile.id);
     await closeDialog(marketDialog, { discardDraft: true });

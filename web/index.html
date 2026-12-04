@@ -57,7 +57,7 @@
       <section id="products" class="view" aria-labelledby="products-title">
         <header class="page-header">
           <div><h1 id="products-title" tabindex="-1">商品档案</h1><p>管理商品资料、SKU 采购成本和默认物流参数</p></div>
-          <button type="button" class="button primary" data-action="new-product"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg>新建商品</button>
+          <a class="button primary" href="#products/new"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg>新建商品</a>
         </header>
         <dl class="metrics">
           <div><dt>商品总数</dt><dd id="metric-products">0</dd></div>
@@ -79,7 +79,7 @@
             <div class="empty-copy">
               <h3 id="products-empty-title">还没有商品</h3>
               <p id="products-empty-text">先填写商品资料和箱规，再为每个 SKU 录入采购成本</p>
-              <button type="button" class="button secondary" id="empty-new-product" data-action="new-product">添加第一个商品 <svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+              <a class="button secondary" id="empty-new-product" href="#products/new">添加第一个商品 <svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
               <button type="button" class="button secondary" id="clear-product-search" hidden>清除搜索</button>
             </div>
             <div class="parcel" aria-hidden="true"><span class="parcel-label"><i></i><i></i><i></i></span></div>
@@ -112,7 +112,7 @@
         <div id="pricing-empty" class="surface empty" hidden>
           <div class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#icon-tag"/></svg></div>
           <h2>先添加一个商品</h2><p>定价需要 SKU 采购成本、外箱尺寸和装箱数</p>
-          <button type="button" class="button secondary" data-action="new-product">新建商品 <svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+          <a class="button secondary" href="#products/new?from=pricing">新建商品 <svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
         </div>
         <div id="pricing-content" hidden>
           <div class="surface selectors">
@@ -240,66 +240,69 @@
           </section>
         </div>
       </section>
+      <section id="product-editor" class="view" aria-labelledby="product-editor-title" hidden>
+        <a id="product-back" class="button text-button product-back" href="#products"><svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg><span>返回商品档案</span></a>
+        <header class="page-header"><h1 id="product-editor-title" tabindex="-1">新建商品</h1></header>
+        <p id="product-editor-status" class="notice" role="status" hidden></p>
+        <form id="product-form" hidden>
+          <nav class="surface section-nav" aria-label="商品表单分区">
+            <button class="button text-button" type="button" data-section="product-info">商品资料</button>
+            <button class="button text-button" type="button" data-section="product-cover">商品封面</button>
+            <button class="button text-button" type="button" data-section="product-logistics">默认物流</button>
+            <button class="button text-button" type="button" data-section="product-skus">SKU 信息</button>
+          </nav>
+          <div class="product-form-sections">
+            <section id="product-info" class="surface product-form-section" aria-labelledby="product-info-title" tabindex="-1">
+              <h2 id="product-info-title">商品资料（SPU）</h2>
+              <div class="fields">
+                <label>商品名称<input name="name" maxlength="120" required></label>
+                <label>分类<span class="select-control">
+                  <select name="categoryId"><option value="0">未分类</option></select>
+                  <svg class="icon" aria-hidden="true"><use href="#icon-chevron-down"/></svg>
+                </span></label>
+                <label class="span-all">商品描述<textarea name="description" rows="3" maxlength="5000"></textarea></label>
+              </div>
+            </section>
+            <section id="product-cover" class="surface product-form-section" aria-labelledby="product-cover-title" tabindex="-1">
+              <h2 id="product-cover-title">商品封面</h2>
+              <div id="cover-upload" data-image-upload="商品封面"></div>
+            </section>
+            <section id="product-logistics" class="surface product-form-section" aria-labelledby="product-logistics-title" tabindex="-1">
+              <h2 id="product-logistics-title">默认物流</h2>
+              <p class="field-help">同一商品下的 SKU 默认使用这些参数</p>
+              <div id="spu-logistics"></div>
+            </section>
+            <section id="product-skus" class="surface product-form-section" aria-labelledby="product-skus-title" tabindex="-1">
+              <h2 id="product-skus-title">SKU 信息</h2>
+              <p class="field-help sku-scroll-help">左右滑动查看完整表格</p>
+              <div class="sku-scroll" role="region" aria-labelledby="product-skus-title" tabindex="0">
+                <table id="sku-table" aria-labelledby="product-skus-title">
+                  <thead>
+                    <tr>
+                      <th scope="col">SKU 编码</th>
+                      <th scope="col">SKU 名称</th>
+                      <th scope="col">采购成本（CNY/件）</th>
+                      <th scope="col">备注</th>
+                      <th scope="col">图片</th>
+                      <th scope="col">操作</th>
+                    </tr>
+                  </thead>
+                </table>
+              </div>
+              <button id="add-sku" class="button secondary" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg>添加 SKU</button>
+            </section>
+          </div>
+          <footer class="surface product-form-footer">
+            <p class="form-error" id="product-error" role="alert" hidden></p>
+            <div class="product-form-actions">
+              <button id="delete-product" class="button danger" type="button" hidden>删除商品</button>
+              <div class="footer-actions"><a id="product-cancel" class="button secondary" href="#products">取消</a><button class="button primary" type="submit">保存商品</button></div>
+            </div>
+          </footer>
+        </form>
+      </section>
     </main>
   </div>
-
-  <dialog id="product-dialog" aria-labelledby="product-dialog-title">
-    <form id="product-form" class="dialog-form">
-      <header class="dialog-header"><h2 id="product-dialog-title">新建商品</h2><button class="button close-button" type="button" data-close="product-dialog" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button></header>
-      <nav class="section-nav" aria-label="商品表单分区">
-        <button class="button text-button" type="button" data-section="product-info">商品资料</button>
-        <button class="button text-button" type="button" data-section="product-cover">商品封面</button>
-        <button class="button text-button" type="button" data-section="product-logistics">默认物流</button>
-        <button class="button text-button" type="button" data-section="product-skus">SKU 信息</button>
-      </nav>
-      <div class="dialog-body">
-        <fieldset id="product-info" tabindex="-1">
-          <legend>商品资料（SPU）</legend>
-          <div class="fields">
-            <label>商品名称<input name="name" maxlength="120" required autofocus></label>
-            <label>分类<span class="select-control">
-              <select name="categoryId"><option value="0">未分类</option></select>
-              <svg class="icon" aria-hidden="true"><use href="#icon-chevron-down"/></svg>
-            </span></label>
-            <label class="span-all">商品描述<textarea name="description" rows="3" maxlength="5000"></textarea></label>
-          </div>
-        </fieldset>
-        <fieldset id="product-cover" tabindex="-1">
-          <legend>商品封面</legend>
-          <div id="cover-upload" data-image-upload="商品封面"></div>
-        </fieldset>
-        <fieldset id="product-logistics" tabindex="-1">
-          <legend>默认物流</legend>
-          <p class="field-help">同一商品下的 SKU 默认使用这些参数</p>
-          <div id="spu-logistics"></div>
-        </fieldset>
-        <fieldset id="product-skus" tabindex="-1">
-          <legend id="product-skus-title">SKU 信息</legend>
-          <p class="field-help sku-scroll-help">左右滑动查看完整表格</p>
-          <div class="sku-scroll" role="region" aria-labelledby="product-skus-title" tabindex="0">
-            <table id="sku-table" aria-labelledby="product-skus-title">
-              <thead>
-                <tr>
-                  <th scope="col">SKU 编码</th>
-                  <th scope="col">SKU 名称</th>
-                  <th scope="col">采购成本（CNY/件）</th>
-                  <th scope="col">备注</th>
-                  <th scope="col">图片</th>
-                  <th scope="col">操作</th>
-                </tr>
-              </thead>
-            </table>
-          </div>
-          <button id="add-sku" class="button secondary" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg>添加 SKU</button>
-        </fieldset>
-      </div>
-      <p class="form-error dialog-error" id="product-error" role="alert" hidden></p>
-      <footer class="dialog-footer">
-        <button id="delete-product" class="button danger" type="button" hidden>删除商品</button>
-        <div class="footer-actions"><button class="button secondary" type="button" data-close="product-dialog">取消</button><button class="button primary" type="submit">保存商品</button></div>
-      </footer>
-    </form>
-  </dialog>
 
   <template id="sku-template">
     <tbody class="sku-block">
