@@ -93,6 +93,12 @@ type upload struct {
 	content   []byte
 }
 
+type productImageChanges struct {
+	cover    *upload
+	skus     map[int]upload
+	sourceID int64
+}
+
 type store struct {
 	db              *sql.DB
 	quoteRateMaxAge time.Duration
@@ -507,13 +513,37 @@ func (data *store) saveProduct(ctx context.Context, item *product, cover *upload
 		return err
 	}
 	defer tx.Rollback()
-	if err := writeProduct(ctx, tx, item, cover, skuUploads); err != nil {
+	if err := writeProduct(ctx, tx, item, productImageChanges{cover: cover, skus: skuUploads}); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func writeProduct(ctx context.Context, tx *sql.Tx, item *product, cover *upload, skuUploads map[int]upload) error {
+func (data *store) duplicateProduct(ctx context.Context, sourceID int64) (product, error) {
+	tx, err := data.db.BeginTx(ctx, nil)
+	if err != nil {
+		return product{}, err
+	}
+	defer tx.Rollback()
+	items, err := readProducts(ctx, tx, sourceID)
+	if err != nil {
+		return product{}, err
+	}
+	if len(items) == 0 {
+		return product{}, sql.ErrNoRows
+	}
+	item := items[0]
+	item.ID = 0
+	const suffix = "（副本）"
+	name := []rune(item.Name)
+	item.Name = string(name[:min(len(name), 120-len([]rune(suffix)))]) + suffix
+	if err := writeProduct(ctx, tx, &item, productImageChanges{sourceID: sourceID}); err != nil {
+		return product{}, err
+	}
+	return item, tx.Commit()
+}
+
+func writeProduct(ctx context.Context, tx *sql.Tx, item *product, images productImageChanges) error {
 	var err error
 	switch {
 	case item.CategoryID != 0:
@@ -553,28 +583,27 @@ func writeProduct(ctx context.Context, tx *sql.Tx, item *product, cover *upload,
 		item.ID, skuImagePosition); err != nil {
 		return err
 	}
-	if cover != nil {
-		imageID, err := saveImage(ctx, tx, item.ID, 0, *cover)
+	if images.cover != nil {
+		imageID, err := saveImage(ctx, tx, item.ID, 0, *images.cover)
 		if err != nil {
 			return err
 		}
 		item.Images = []int64{imageID}
 	} else if len(item.Images) > 0 {
-		if err := retainImage(ctx, tx, item.ID, item.Images[0], 0); err != nil {
+		item.Images[0], err = writeImageReference(ctx, tx, item.ID, images.sourceID, item.Images[0], 0)
+		if err != nil {
 			return err
 		}
 	}
 	for position := range item.SKUs {
 		entry := &item.SKUs[position]
-		if file, exists := skuUploads[position]; exists {
+		if file, exists := images.skus[position]; exists {
 			entry.ImageID, err = saveImage(ctx, tx, item.ID, skuImagePosition, file)
-			if err != nil {
-				return err
-			}
 		} else if entry.ImageID != 0 {
-			if err := retainImage(ctx, tx, item.ID, entry.ImageID, skuImagePosition); err != nil {
-				return err
-			}
+			entry.ImageID, err = writeImageReference(ctx, tx, item.ID, images.sourceID, entry.ImageID, skuImagePosition)
+		}
+		if err != nil {
+			return err
 		}
 		overrides, err := json.Marshal(entry.Overrides)
 		if err != nil {
@@ -615,12 +644,19 @@ func productWriteError(ctx context.Context, tx *sql.Tx, id int64, err error) err
 	return errProductConflict
 }
 
-func retainImage(ctx context.Context, tx *sql.Tx, productID, imageID int64, position int) error {
-	err := changed(tx.ExecContext(ctx, `UPDATE images SET position=? WHERE product_id=? AND id=? AND position=-1`, position, productID, imageID))
-	if errors.Is(err, sql.ErrNoRows) {
-		return errInvalidImages
+func writeImageReference(ctx context.Context, tx *sql.Tx, productID, sourceID, imageID int64, position int) (int64, error) {
+	var err error
+	if sourceID == 0 {
+		err = changed(tx.ExecContext(ctx, `UPDATE images SET position=? WHERE product_id=? AND id=? AND position=-1`, position, productID, imageID))
+	} else {
+		err = tx.QueryRowContext(ctx, `INSERT INTO images (product_id, position, media_type, content)
+			SELECT ?, ?, media_type, content FROM images WHERE product_id=? AND id=?
+			RETURNING id`, productID, position, sourceID, imageID).Scan(&imageID)
 	}
-	return err
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, errInvalidImages
+	}
+	return imageID, err
 }
 
 func saveImage(ctx context.Context, tx *sql.Tx, productID int64, position int, file upload) (int64, error) {

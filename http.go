@@ -48,6 +48,7 @@ func newRouter(data *store, gate *access, rates *exchangeRates, mcpToken string,
 	private.GET("/products/:id", data.getProduct)
 	private.PUT("/products/:id", data.writeProduct)
 	private.DELETE("/products/:id", data.deleteProduct)
+	private.POST("/products/:id/copy", data.copyProduct)
 	private.GET("/products/:id/quotes", data.productQuotes)
 	private.GET("/products/:id/quotes.csv", data.exportProductQuotes)
 	private.GET("/categories", data.listCategories)
@@ -117,6 +118,19 @@ func (data *store) getProduct(ctx *gin.Context) {
 		return
 	}
 	ctx.JSON(http.StatusOK, items[0])
+}
+
+func (data *store) copyProduct(ctx *gin.Context) {
+	id, ok := writeID(ctx)
+	if !ok {
+		return
+	}
+	item, err := data.duplicateProduct(ctx.Request.Context(), id)
+	if err != nil {
+		storageError(ctx, err)
+		return
+	}
+	ctx.JSON(http.StatusCreated, item)
 }
 
 func (data *store) writeProduct(ctx *gin.Context) {

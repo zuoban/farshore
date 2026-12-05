@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -142,6 +143,7 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 
 	send("GET", "/", "", nil, nil, 200)
 	send("GET", "/api/products", "", nil, nil, 401)
+	send("POST", "/api/products/1/copy", "", nil, nil, 401)
 	send("GET", "/api/categories", "", nil, nil, 401)
 	send("POST", "/api/categories", "application/json", strings.NewReader(`{"name":"家居"}`), nil, 401)
 	send("GET", "/api/exchange-rates", "", nil, nil, 401)
@@ -280,6 +282,43 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 		summaries[0].CoverID != item.Images[0] || len(summaries[0].SKUs) != 2 || summaries[0].SKUs[1].Code != item.SKUs[1].Code ||
 		strings.Contains(summary.Body.String(), `"logistics"`) {
 		t.Fatalf("expected a lightweight product summary: %s, %v", summary.Body, err)
+	}
+	send("POST", "/api/products/9999/copy", "", nil, cookie, 404)
+	copied := send("POST", productPath+"/copy", "", nil, cookie, 201)
+	var duplicate product
+	if err := json.Unmarshal(copied.Body.Bytes(), &duplicate); err != nil {
+		t.Fatal(err)
+	}
+	if duplicate.ID == 0 || duplicate.ID == item.ID || duplicate.Revision != 1 || duplicate.UpdatedAt < item.UpdatedAt ||
+		len(duplicate.Images) != 1 || len(duplicate.SKUs) != len(item.SKUs) ||
+		duplicate.Images[0] == item.Images[0] || duplicate.SKUs[0].ImageID == item.SKUs[0].ImageID {
+		t.Fatalf("expected a new product and new image IDs: %s", copied.Body)
+	}
+	wantCopy := item
+	wantCopy.ID, wantCopy.Revision, wantCopy.UpdatedAt = duplicate.ID, 1, duplicate.UpdatedAt
+	wantCopy.Name += "（副本）"
+	wantCopy.Images = duplicate.Images
+	wantCopy.SKUs = append([]sku(nil), item.SKUs...)
+	wantCopy.SKUs[0].ImageID = duplicate.SKUs[0].ImageID
+	if !reflect.DeepEqual(duplicate, wantCopy) {
+		t.Fatalf("expected all product and SKU details in the copy: %s", copied.Body)
+	}
+	for original, copyID := range map[string]int64{imagePath: duplicate.Images[0], originalSKUImagePath: duplicate.SKUs[0].ImageID} {
+		originalImage := send("GET", original, "", nil, cookie, 200)
+		copyImage := send("GET", "/api/images/"+strconv.FormatInt(copyID, 10), "", nil, cookie, 200)
+		if !bytes.Equal(copyImage.Body.Bytes(), originalImage.Body.Bytes()) ||
+			copyImage.Header().Get("Content-Type") != originalImage.Header().Get("Content-Type") {
+			t.Fatalf("expected a matching image for %s", original)
+		}
+	}
+	duplicatePath := "/api/products/" + strconv.FormatInt(duplicate.ID, 10)
+	duplicate.Name = "收纳盒（改名）"
+	save("PUT", duplicatePath, duplicate, 200)
+	send("DELETE", duplicatePath+"?revision=2", "", nil, cookie, 204)
+	original := send("GET", productPath, "", nil, cookie, 200)
+	var originalProduct product
+	if err := json.Unmarshal(original.Body.Bytes(), &originalProduct); err != nil || !reflect.DeepEqual(originalProduct, item) {
+		t.Fatalf("expected the original product to stay intact: %s, %v", original.Body, err)
 	}
 	send("GET", originalSKUImagePath, "", nil, cookie, 200)
 	save("PUT", productPath, item, 400, "images")

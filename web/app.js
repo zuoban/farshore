@@ -352,10 +352,12 @@ function renderProducts() {
     const actions = row.insertCell();
     const edit = node("a", "编辑", "button text-button");
     edit.href = `#products/${item.id}/edit`;
+    const copy = button("复制", "copy-product", item.id);
     const quote = button("定价", "quote-product", item.id);
     edit.setAttribute("aria-label", `编辑 ${item.name}`);
+    copy.setAttribute("aria-label", `复制 ${item.name}`);
     quote.setAttribute("aria-label", `查看 ${item.name} 的定价`);
-    actions.append(edit, quote);
+    actions.append(edit, copy, quote);
     rows.append(row);
   }
   renderRows("product-rows", rows);
@@ -1231,6 +1233,14 @@ function productSort(left, right) {
   return right.updatedAt - left.updatedAt || right.id - left.id;
 }
 
+function updateProductSummary(item) {
+  const { id, name, categoryId, category, updatedAt } = item;
+  const summary = { id, name, categoryId, category, updatedAt, coverId: item.images[0] ?? 0,
+    skus: item.skus.map(({ code, name }) => ({ code, name })) };
+  state.products = upsert(state.products, summary, productSort);
+  state.productPage = 0;
+}
+
 function categorySort(left, right) {
   return left.name.localeCompare(right.name, "zh-CN") || left.id - right.id;
 }
@@ -1250,6 +1260,7 @@ document.addEventListener("click", (event) => {
   }
   const id = Number(target.dataset.id);
   switch (target.dataset.action) {
+    case "copy-product": copyProduct(id, target); break;
     case "new-category": openDialog(categoryDialog, prepareCategory); break;
     case "edit-category": openDialog(categoryDialog, prepareCategory, state.categories.find((item) => item.id === id)); break;
     case "new-market": openDialog(marketDialog, prepareMarket); break;
@@ -1368,6 +1379,27 @@ for (const type of ["dragover", "drop"]) {
   });
 }
 
+function copyProduct(id, control) {
+  if (productMutation) return;
+  control.disabled = true;
+  notice("正在复制商品…");
+  productMutation = request(`/products/${id}/copy`, { method: "POST" }).then((item) => {
+    if (workspace.hidden) return;
+    state.productRequest++;
+    updateProductSummary(item);
+    if (state.view === "products") {
+      history.pushState(null, "", `#products/${item.id}/edit`);
+      navigate(true);
+      notice("商品已复制");
+    } else render();
+  }).catch((error) => {
+    if (!workspace.hidden && state.view === "products") notice(error.message, true);
+  }).finally(() => {
+    control.disabled = false;
+    productMutation = undefined;
+  });
+}
+
 function mutateProduct(mutation, success, selectForPricing = false) {
   const editor = productEditor;
   if (!editor || productMutation || editor.switching) return;
@@ -1395,13 +1427,8 @@ function mutateProduct(mutation, success, selectForPricing = false) {
       throw error;
     }
     state.productRequest++;
-    if (item) {
-      const { id, name, categoryId, category, updatedAt } = item;
-      const summary = { id, name, categoryId, category, updatedAt, coverId: item.images[0] ?? 0,
-        skus: item.skus.map(({ code, name }) => ({ code, name })) };
-      state.products = upsert(state.products, summary, productSort);
-      state.productPage = 0;
-    } else state.products = state.products.filter((product) => product.id !== editor.id);
+    if (item) updateProductSummary(item);
+    else state.products = state.products.filter((product) => product.id !== editor.id);
     if (editor === productEditor) {
       clearTimeout(editor.timer);
       editor.timer = null;

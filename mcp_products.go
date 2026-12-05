@@ -181,7 +181,7 @@ func (data *store) changeMCPProduct(ctx context.Context, id int64, edit func(*pr
 	if err := item.validate(); err != nil {
 		return product{}, err
 	}
-	if err := writeProduct(ctx, tx, &item, nil, nil); err != nil {
+	if err := writeProduct(ctx, tx, &item, productImageChanges{}); err != nil {
 		return product{}, mcpStorageError(err)
 	}
 	return item, mcpStorageError(tx.Commit())
