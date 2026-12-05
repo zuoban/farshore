@@ -24,13 +24,18 @@ const coverUpload = byId("cover-upload");
 const quoteProduct = byId("quote-product");
 const quoteSKU = byId("quote-sku");
 const quoteExport = byId("quote-export");
+const profitForm = byId("order-profit-form");
+const profitLines = byId("profit-lines");
+const calculateProfit = byId("calculate-profit");
+const maxProfitLines = 100;
+let profitRequest = 0;
 const maxProductImageBytes = 48 * 1024 * 1024;
 const uploadUnits = 1024 * 1024;
 const productsPerPage = 50;
 const quoteRateSources = {
   fixed: "固定汇率", manual: "手填汇率", manual_fallback: "手填备用", coinbase: "Coinbase", unavailable: "缺少汇率",
 };
-const views = new Set(["products", "product-editor", "categories", "pricing", "markets", "rates", "mcp"]);
+const views = new Set(["products", "product-editor", "categories", "pricing", "order-profit", "markets", "rates", "mcp"]);
 const mcpState = { source: "", token: "", busy: false, failed: false, sequence: 0 };
 const state = {
   products: [], categories: [], markets: [], rates: [], view: "products",
@@ -149,6 +154,7 @@ async function showLogin() {
   state.rates = [];
   state.selectedProduct = 0;
   state.selectedSKU = "";
+  resetOrderProfit();
   byId("product-rows").replaceChildren();
   byId("category-rows").replaceChildren();
   byId("market-rows").replaceChildren();
@@ -207,7 +213,8 @@ function navigate(focusHeading = false) {
     window.scrollTo(0, 0);
   }
   render();
-  if (focusHeading && (state.view === "products" || state.view === "pricing")) refreshProducts();
+  if (focusHeading && ["products", "pricing", "order-profit"].includes(state.view)) refreshProducts();
+  if (state.view === "order-profit") clearOrderProfitResult();
   if (state.view === "markets") refreshPendingFixedFees();
   if (state.view === "rates") refreshRates();
   if (state.view === "mcp") updateMCP();
@@ -220,7 +227,8 @@ async function refreshProducts() {
     const products = await request("/products?summary=1");
     if (sequence !== state.productRequest || workspace.hidden || JSON.stringify(products) === JSON.stringify(state.products)) return;
     state.products = products;
-    if (state.view === "products" || state.view === "pricing") render();
+    if (state.view === "order-profit") clearOrderProfitResult();
+    if (["products", "pricing", "order-profit"].includes(state.view)) render();
   } catch (error) {
     if (sequence === state.productRequest && !workspace.hidden) notice(error.message, true);
   }
@@ -231,6 +239,7 @@ function render() {
   if (state.view === "categories") renderCategories();
   if (state.view === "markets") renderMarkets();
   if (state.view === "pricing") renderPricing();
+  if (state.view === "order-profit") renderOrderProfit();
   if (state.view === "rates") renderRates();
 }
 
@@ -581,6 +590,106 @@ async function loadQuotes(id, code, refresh = false) {
   } finally {
     if (sequence === state.quoteRequest) results.removeAttribute("aria-busy");
   }
+}
+
+function replaceProfitOptions(select, options, fallback = "") {
+  const selected = select.value;
+  select.replaceChildren(...options);
+  select.value = options.some((option) => option.value === selected) ? selected : fallback;
+}
+
+function renderProfitSKUs(line, selectSingle = false) {
+  const productId = Number(line.querySelector('[name="productId"]').value);
+  const item = state.products.find((product) => product.id === productId);
+  const select = line.querySelector('[name="skuCode"]');
+  replaceProfitOptions(select, [
+    new Option(item ? "选择 SKU" : "先选择商品", ""),
+    ...(item?.skus || []).map((sku) => new Option(
+      sku.name === sku.code ? sku.code : `${sku.code} · ${sku.name}`, sku.code,
+    )),
+  ]);
+  select.disabled = !item;
+  if (selectSingle && item?.skus.length === 1) select.value = item.skus[0].code;
+}
+
+function renderProfitLine(line) {
+  replaceProfitOptions(line.querySelector('[name="productId"]'), [
+    new Option("选择商品", ""),
+    ...state.products.filter((item) => item.skus.length).map((item) => new Option(item.name, item.id)),
+  ]);
+  renderProfitSKUs(line);
+}
+
+function updateProfitLineControls() {
+  const count = profitLines.children.length;
+  byId("add-profit-line").disabled = count >= maxProfitLines;
+  Array.from(profitLines.children).forEach((line, index) => {
+    line.setAttribute("aria-label", `第 ${index + 1} 行 SKU`);
+    const remove = line.querySelector("[data-remove-profit-line]");
+    remove.hidden = count === 1;
+    remove.setAttribute("aria-label", `移除第 ${index + 1} 行 SKU`);
+  });
+}
+
+function addProfitLine() {
+  const line = byId("profit-line-template").content.firstElementChild.cloneNode(true);
+  renderProfitLine(line);
+  profitLines.append(line);
+  updateProfitLineControls();
+  return line;
+}
+
+function renderOrderProfit() {
+  const hasSKUs = state.products.some((item) => item.skus.length);
+  byId("order-profit-empty").hidden = hasSKUs;
+  profitForm.hidden = !hasSKUs;
+  if (!hasSKUs) return;
+  replaceProfitOptions(profitForm.elements.currency, state.rates.map((rate) => new Option(rate.currency)), "CNY");
+  replaceProfitOptions(profitForm.elements.marketId, [
+    new Option("仅计采购成本", ""),
+    ...state.markets.map((market) => new Option(`${market.name} / ${market.platform}`, market.id)),
+  ]);
+  if (!profitLines.children.length) addProfitLine();
+  else for (const line of profitLines.children) renderProfitLine(line);
+}
+
+function clearOrderProfitResult() {
+  profitRequest++;
+  calculateProfit.disabled = false;
+  byId("profit-result").hidden = true;
+  message(byId("profit-status"));
+  for (const amount of profitLines.querySelectorAll("[data-profit-unit], [data-profit-subtotal]")) {
+    amount.textContent = "—";
+  }
+}
+
+function resetOrderProfit() {
+  profitForm.reset();
+  profitForm.elements.currency.value = "CNY";
+  profitForm.elements.marketId.value = "";
+  profitLines.replaceChildren();
+  clearOrderProfitResult();
+}
+
+function showOrderProfit(result, currency) {
+  const money = moneyFormats[2];
+  byId("profit-received").textContent = money.format(result.receivedCny);
+  byId("profit-cost").textContent = money.format(result.totalCostCny);
+  byId("profit-amount").textContent = money.format(result.profitCny);
+  byId("profit-total").classList.toggle("positive", result.profitCny > 0);
+  byId("profit-total").classList.toggle("negative", result.profitCny < 0);
+  const rate = byId("profit-rate");
+  const source = quoteRateSources[result.rateInfo.source];
+  const stale = result.rateInfo.stale;
+  rate.classList.toggle("stale", stale);
+  message(rate, currency === "CNY" ? "" :
+    `1 ${currency} = ${numbers.format(result.exchangeRate)} CNY · ${source}${stale ? " · 汇率已过期" : ""}`);
+  result.items.forEach((amounts, index) => {
+    const line = profitLines.children[index];
+    line.querySelector("[data-profit-unit]").textContent = `${numbers.format(amounts.unitCostCny)} CNY`;
+    line.querySelector("[data-profit-subtotal]").textContent = `${money.format(amounts.subtotalCny)} CNY`;
+  });
+  byId("profit-result").hidden = false;
 }
 
 function prepareProduct(item, draft) {
@@ -1630,6 +1739,70 @@ quoteProduct.addEventListener("change", () => {
 quoteSKU.addEventListener("change", () => {
   state.selectedSKU = quoteSKU.value;
   loadQuotes(state.selectedProduct, state.selectedSKU);
+});
+byId("add-profit-line").addEventListener("click", () => {
+  const line = addProfitLine();
+  clearOrderProfitResult();
+  line.querySelector('[name="productId"]').focus();
+});
+profitLines.addEventListener("click", (event) => {
+  const remove = event.target.closest("[data-remove-profit-line]");
+  if (!remove || profitLines.children.length <= 1) return;
+  const line = remove.closest(".profit-line");
+  const next = line.nextElementSibling || line.previousElementSibling;
+  line.remove();
+  updateProfitLineControls();
+  clearOrderProfitResult();
+  next.querySelector('[name="productId"]').focus();
+});
+profitLines.addEventListener("change", (event) => {
+  if (event.target.name !== "productId") return;
+  const line = event.target.closest(".profit-line");
+  line.querySelector('[name="skuCode"]').value = "";
+  renderProfitSKUs(line, true);
+});
+profitForm.addEventListener("input", clearOrderProfitResult);
+byId("reset-profit").addEventListener("click", () => {
+  resetOrderProfit();
+  renderOrderProfit();
+  profitForm.elements.received.focus();
+});
+profitForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (calculateProfit.disabled) return;
+  clearOrderProfitResult();
+  const sequence = profitRequest;
+  const status = byId("profit-status");
+  const { currency, received, marketId, extraCostCny } = profitForm.elements;
+  const settlementCurrency = currency.value;
+  calculateProfit.disabled = true;
+  status.classList.remove("error");
+  message(status, "正在计算订单利润…");
+  try {
+    const result = await request("/order-profit", {
+      method: "POST",
+      body: {
+        currency: settlementCurrency,
+        received: received.valueAsNumber,
+        marketId: Number(marketId.value),
+        extraCostCny: extraCostCny.value === "" ? 0 : extraCostCny.valueAsNumber,
+        items: Array.from(profitLines.children, (line) => ({
+          productId: Number(line.querySelector('[name="productId"]').value),
+          skuCode: line.querySelector('[name="skuCode"]').value,
+          quantity: line.querySelector('[name="quantity"]').valueAsNumber,
+        })),
+      },
+    });
+    if (sequence !== profitRequest) return;
+    showOrderProfit(result, settlementCurrency);
+    message(status);
+  } catch (error) {
+    if (sequence !== profitRequest) return;
+    status.classList.add("error");
+    message(status, error.message);
+  } finally {
+    if (sequence === profitRequest) calculateProfit.disabled = false;
+  }
 });
 byId("product-search").addEventListener("input", () => {
   state.productPage = 0;

@@ -207,13 +207,17 @@ func cartonVolume(carton dimensions) *big.Rat {
 	return volume.Quo(volume, big.NewRat(1_000_000, 1))
 }
 
+func unitFreightCNY(unitsPerCarton int, volume *big.Rat, freightRate float64) *big.Rat {
+	freight := new(big.Rat).Mul(volume, decimal(freightRate))
+	return freight.Quo(freight, big.NewRat(int64(unitsPerCarton), 1))
+}
+
 func calculateQuote(cost float64, unitsPerCarton int, volume *big.Rat, profile market) quote {
 	result := quote{Market: profile}
 	if profile.FreightRate == nil || profile.ExchangeRate == nil || profile.FixedFeePending {
 		return result
 	}
-	freight := new(big.Rat).Mul(volume, decimal(*profile.FreightRate))
-	freight.Quo(freight, big.NewRat(int64(unitsPerCarton), 1))
+	freight := unitFreightCNY(unitsPerCarton, volume, *profile.FreightRate)
 	landed := new(big.Rat).Add(decimal(cost), freight)
 	landed.Add(landed, decimal(profile.FixedFee))
 	total := new(big.Rat).Quo(landed, decimal(*profile.ExchangeRate))

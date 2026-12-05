@@ -214,6 +214,32 @@ td .button { min-height: 32px; padding: 4px 8px; }
 .quote-rate-warning, .product-conflict p { color: var(--danger); }
 .quote-status { margin-bottom: 16px; color: var(--text); background: var(--surface); }
 
+#order-profit-form { display: grid; gap: 16px; }
+.profit-panel { padding: 18px 24px; }
+.profit-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 16px; margin-block: 12px; }
+.profit-panel .muted { line-height: 1.65; }
+.profit-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(88px, .55fr) minmax(0, 1.25fr) auto;
+  align-items: end;
+  gap: 12px 16px;
+  padding: 14px 24px;
+  border-top: 1px solid var(--line);
+}
+.profit-line-costs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-self: stretch; align-content: end; }
+.profit-line-costs dt { font-size: 12px; color: var(--muted); }
+.profit-line-costs dd { margin-top: 4px; font-size: 13px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.profit-line button { grid-column: -2 / -1; }
+.profit-actions { display: flex; gap: 8px; }
+#profit-status, .profit-metrics { margin-bottom: 0; }
+.profit-metrics { margin-top: 8px; }
+#profit-total { background: var(--raised); border-radius: 0 var(--panel-radius) var(--panel-radius) 0; }
+#profit-total.positive { background: var(--success-soft); color: var(--success); }
+#profit-total.negative { background: var(--danger-soft); color: var(--danger); }
+.profit-metrics #profit-total dt { color: inherit; }
+#profit-rate { margin-inline: 8px; }
+#profit-rate.stale { color: var(--danger); }
+
 label { display: block; min-width: 0; color: var(--text); font-size: 13px; font-weight: 600; }
 input, textarea, select {
   display: block;
@@ -488,6 +514,10 @@ body:has(.sku-dragging), #sku-table:has(.sku-dragging) .sku-sort-handle { cursor
   main { padding-inline: 24px; }
   :where(#quote-table, #market-table) table { min-width: 688px; }
   .mcp-layout { grid-template-columns: minmax(0, 1fr); max-width: 680px; }
+  .profit-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .profit-line { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(90px, .55fr) auto; }
+  .profit-line-costs { grid-column: 1 / -2; grid-row: 2; justify-self: start; grid-template-columns: repeat(2, minmax(80px, auto)); }
+  .profit-line button { grid-row: 2; }
 }
 
 @container (max-width: 760px) {
@@ -520,7 +550,7 @@ body:has(.sku-dragging), #sku-table:has(.sku-dragging) .sku-sort-handle { cursor
   .sidebar { position: static; height: auto; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 12px 16px 8px; border: 0; border-bottom: 1px solid var(--line); }
   .sidebar .brand { margin: 0; }
   .sidebar .sidebar-action { margin-top: 0; }
-  .sidebar nav { grid-row: 2; grid-column: 1 / -1; grid-template-columns: repeat(6, minmax(max-content, 1fr)); overflow-x: auto; }
+  .sidebar nav { grid-row: 2; grid-column: 1 / -1; grid-auto-flow: column; grid-auto-columns: minmax(max-content, 1fr); overflow-x: auto; }
   .sidebar nav a { justify-content: center; gap: 4px; min-height: 44px; padding-inline: 4px; font-size: 13px; }
   .sidebar nav a[aria-current="page"]::before { inset: auto 16px 0; width: auto; height: 2px; }
   main { padding: 24px 16px 40px; }
@@ -530,6 +560,7 @@ body:has(.sku-dragging), #sku-table:has(.sku-dragging) .sku-sort-handle { cursor
   .metrics > div { padding: 12px; }
   .metrics dd { font-size: 24px; }
   .selectors { padding: 16px; }
+  .profit-panel, .profit-line { padding-inline: 16px; }
   .table-wrap { overflow: visible; }
   .table-wrap table, .table-wrap tbody { display: block; min-width: 0; }
   .table-wrap thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -566,6 +597,9 @@ body:has(.sku-dragging), #sku-table:has(.sku-dragging) .sku-sort-handle { cursor
   .catalog-empty .parcel { grid-row: 1; justify-self: start; transform: scale(.64); transform-origin: left bottom; margin-top: -28px; }
   .is-searching { gap: 0; }
   .selectors { grid-template-columns: 1fr; gap: 12px; }
+  .profit-line { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .profit-line-costs { grid-column: auto; grid-row: auto; justify-self: stretch; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .profit-line button { grid-row: auto; justify-self: end; }
   .login-card { padding: 24px; }
   dialog { width: calc(100% - 16px); }
   .dialog-header, .dialog-footer, .dialog-body { padding-inline: 12px; }
@@ -577,7 +611,7 @@ body:has(.sku-dragging), #sku-table:has(.sku-dragging) .sku-sort-handle { cursor
   .product-form-actions .button { padding-inline: 8px; }
   #product-info .fields { grid-template-columns: minmax(0, 1fr); }
   .dialog-body input:not([type="checkbox"]), .dialog-body textarea, .dialog-body select,
-  .login-card input, #product-form :is(input, textarea, select) { font-size: 16px; }
+  .login-card input, #product-form :is(input, textarea, select), #order-profit-form :is(input, select) { font-size: 16px; }
   .market-dialog .fields { grid-template-columns: 1fr; }
 }
 
