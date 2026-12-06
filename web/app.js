@@ -35,7 +35,15 @@ const productsPerPage = 50;
 const quoteRateSources = {
   fixed: "固定汇率", manual: "手填汇率", manual_fallback: "手填备用", coinbase: "Coinbase", unavailable: "缺少汇率",
 };
-const views = new Set(["products", "product-editor", "categories", "pricing", "order-profit", "markets", "rates", "mcp"]);
+const views = new Set(["products", "product-editor", "categories", "pricing", "order-profit", "purchase-orders", "purchase-editor", "markets", "rates", "mcp"]);
+const purchaseForm = byId("purchase-form");
+const purchaseLines = byId("purchase-lines");
+const purchaseFilters = byId("purchase-filters");
+const purchaseListPath = "/purchase-orders";
+const purchasesPerPage = 50;
+const maxPurchaseLines = 100;
+const purchaseState = { listRequest: 0, editorRequest: 0, offset: 0, filters: "", savedID: 0, order: null };
+const purchaseCostRequests = new WeakMap();
 const mcpState = { source: "", token: "", busy: false, failed: false, sequence: 0 };
 const state = {
   products: [], categories: [], markets: [], rates: [], view: "products",
@@ -155,6 +163,7 @@ async function showLogin() {
   state.selectedProduct = 0;
   state.selectedSKU = "";
   resetOrderProfit();
+  resetPurchases();
   byId("product-rows").replaceChildren();
   byId("category-rows").replaceChildren();
   byId("market-rows").replaceChildren();
@@ -196,12 +205,16 @@ async function start() {
 function navigate(focusHeading = false) {
   const hash = location.hash.slice(1);
   const productRoute = hash.match(/^products\/(?:new(\?from=pricing)?|([1-9]\d*)\/edit)$/);
+  const purchaseRoute = hash.match(/^purchase-orders\/(new|[1-9]\d*)$/);
   closeProductEditor();
-  state.view = productRoute ? "product-editor" : views.has(hash) && hash !== "product-editor" ? hash : "products";
+  purchaseState.editorRequest++;
+  const routedView = productRoute ? "product-editor" : purchaseRoute ? "purchase-editor" : null;
+  state.view = routedView || (views.has(hash) && !hash.endsWith("-editor") ? hash : "products");
   notice();
   if (productRoute) openProductEditor(hash, Number(productRoute[2]) || 0, Boolean(productRoute[1]));
+  if (purchaseRoute) openPurchaseEditor(purchaseRoute[1]);
   for (const view of views) byId(view).hidden = view !== state.view;
-  const navView = productRoute ? "products" : state.view;
+  const navView = productRoute ? "products" : purchaseRoute ? "purchase-orders" : state.view;
   for (const link of document.querySelectorAll("[data-view]")) {
     if (link.dataset.view === navView) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -215,6 +228,8 @@ function navigate(focusHeading = false) {
   render();
   if (focusHeading && ["products", "pricing", "order-profit"].includes(state.view)) refreshProducts();
   if (state.view === "order-profit") clearOrderProfitResult();
+  if (state.view === "purchase-orders") loadPurchaseOrders();
+  if (state.view === "purchase-editor") refreshProducts();
   if (state.view === "markets") refreshPendingFixedFees();
   if (state.view === "rates") refreshRates();
   if (state.view === "mcp") updateMCP();
@@ -229,6 +244,7 @@ async function refreshProducts() {
     state.products = products;
     if (state.view === "order-profit") clearOrderProfitResult();
     if (["products", "pricing", "order-profit"].includes(state.view)) render();
+    if (state.view === "purchase-editor" && !purchaseForm.hidden) updatePurchaseCatalog();
   } catch (error) {
     if (sequence === state.productRequest && !workspace.hidden) notice(error.message, true);
   }
@@ -592,17 +608,17 @@ async function loadQuotes(id, code, refresh = false) {
   }
 }
 
-function replaceProfitOptions(select, options, fallback = "") {
+function replaceSelectOptions(select, options, fallback = "") {
   const selected = select.value;
   select.replaceChildren(...options);
   select.value = options.some((option) => option.value === selected) ? selected : fallback;
 }
 
-function renderProfitSKUs(line, selectSingle = false) {
+function renderLineSKUs(line, selectSingle = false) {
   const productId = Number(line.querySelector('[name="productId"]').value);
   const item = state.products.find((product) => product.id === productId);
   const select = line.querySelector('[name="skuCode"]');
-  replaceProfitOptions(select, [
+  replaceSelectOptions(select, [
     new Option(item ? "选择 SKU" : "先选择商品", ""),
     ...(item?.skus || []).map((sku) => new Option(
       sku.name === sku.code ? sku.code : `${sku.code} · ${sku.name}`, sku.code,
@@ -612,12 +628,12 @@ function renderProfitSKUs(line, selectSingle = false) {
   if (selectSingle && item?.skus.length === 1) select.value = item.skus[0].code;
 }
 
-function renderProfitLine(line) {
-  replaceProfitOptions(line.querySelector('[name="productId"]'), [
+function renderLineCatalog(line) {
+  replaceSelectOptions(line.querySelector('[name="productId"]'), [
     new Option("选择商品", ""),
     ...state.products.filter((item) => item.skus.length).map((item) => new Option(item.name, item.id)),
   ]);
-  renderProfitSKUs(line);
+  renderLineSKUs(line);
 }
 
 function updateProfitLineControls() {
@@ -633,7 +649,7 @@ function updateProfitLineControls() {
 
 function addProfitLine() {
   const line = byId("profit-line-template").content.firstElementChild.cloneNode(true);
-  renderProfitLine(line);
+  renderLineCatalog(line);
   profitLines.append(line);
   updateProfitLineControls();
   return line;
@@ -644,13 +660,13 @@ function renderOrderProfit() {
   byId("order-profit-empty").hidden = hasSKUs;
   profitForm.hidden = !hasSKUs;
   if (!hasSKUs) return;
-  replaceProfitOptions(profitForm.elements.currency, state.rates.map((rate) => new Option(rate.currency)), "CNY");
-  replaceProfitOptions(profitForm.elements.marketId, [
+  replaceSelectOptions(profitForm.elements.currency, state.rates.map((rate) => new Option(rate.currency)), "CNY");
+  replaceSelectOptions(profitForm.elements.marketId, [
     new Option("仅计采购成本", ""),
     ...state.markets.map((market) => new Option(`${market.name} / ${market.platform}`, market.id)),
   ]);
   if (!profitLines.children.length) addProfitLine();
-  else for (const line of profitLines.children) renderProfitLine(line);
+  else for (const line of profitLines.children) renderLineCatalog(line);
 }
 
 function clearOrderProfitResult() {
@@ -690,6 +706,244 @@ function showOrderProfit(result, currency) {
     line.querySelector("[data-profit-subtotal]").textContent = `${money.format(amounts.subtotalCny)} CNY`;
   });
   byId("profit-result").hidden = false;
+}
+
+function purchaseNumber(id) {
+  return `CG-${String(id).padStart(6, "0")}`;
+}
+
+function purchaseMoney(cents) {
+  const amount = BigInt(cents);
+  return `${moneyFormats[0].format(amount / 100n)}.${String(amount % 100n).padStart(2, "0")}`;
+}
+
+function purchaseStatus(element, text = "", error = false) {
+  element.classList.toggle("error", error);
+  message(element, text);
+}
+
+function resetPurchases() {
+  purchaseState.listRequest++;
+  purchaseState.editorRequest++;
+  Object.assign(purchaseState, { offset: 0, filters: "", savedID: 0, order: null });
+  purchaseFilters.reset();
+  purchaseForm.reset();
+  purchaseForm.hidden = true;
+  purchaseLines.replaceChildren();
+  byId("purchase-rows").replaceChildren();
+}
+
+async function loadPurchaseOrders() {
+  const sequence = ++purchaseState.listRequest;
+  const status = byId("purchase-list-status");
+  byId("purchase-table").hidden = true;
+  byId("purchase-empty").hidden = true;
+  byId("purchase-pages").hidden = true;
+  purchaseStatus(status, "正在读取采购单…");
+  const { offset, filters } = purchaseState;
+  const query = new URLSearchParams(filters);
+  query.set("offset", offset);
+  try {
+    const result = await request(`${purchaseListPath}?${query}`);
+    if (sequence !== purchaseState.listRequest || state.view !== "purchase-orders" || workspace.hidden) return;
+    if (!result.items.length && offset > 0) {
+      purchaseState.offset = Math.max(0, offset - purchasesPerPage);
+      return loadPurchaseOrders();
+    }
+    const rows = document.createDocumentFragment();
+    for (const item of result.items) {
+      const row = node("tr");
+      const link = node("a", "查看 / 编辑", "button text-button");
+      link.href = `#purchase-orders/${item.id}`;
+      link.setAttribute("aria-label", `查看或编辑采购单 ${purchaseNumber(item.id)}`);
+      rowHeading(row, purchaseNumber(item.id));
+      cell(row, item.date);
+      cell(row, item.supplier);
+      cell(row, item.lineCount);
+      cell(row, purchaseMoney(item.totalCents));
+      cell(row, link);
+      rows.append(row);
+    }
+    renderRows("purchase-rows", rows);
+    byId("purchase-table").hidden = !result.items.length;
+    byId("purchase-empty").hidden = Boolean(result.items.length);
+    byId("purchase-empty-title").textContent = filters ? "没有符合条件的采购单" : "还没有采购单";
+    byId("purchase-pages").hidden = !offset && !result.hasMore;
+    byId("previous-purchases").disabled = !offset;
+    byId("next-purchases").disabled = !result.hasMore;
+    byId("purchase-page-label").textContent = `第 ${offset / purchasesPerPage + 1} 页`;
+    purchaseStatus(status);
+  } catch (error) {
+    if (sequence === purchaseState.listRequest && state.view === "purchase-orders" && !workspace.hidden) {
+      purchaseStatus(status, error.message, true);
+    }
+  }
+}
+
+function searchPurchases() {
+  const query = new URLSearchParams();
+  for (const name of ["q", "from", "to"]) {
+    const value = purchaseFilters.elements[name].value.trim();
+    if (value) query.set(name, value);
+  }
+  purchaseState.filters = query.toString();
+  purchaseState.offset = 0;
+  loadPurchaseOrders();
+}
+
+function localPurchaseDate() {
+  const now = new Date();
+  return [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+    .map((part) => String(part).padStart(2, "0")).join("-");
+}
+
+async function openPurchaseEditor(key) {
+  const sequence = purchaseState.editorRequest;
+  const status = byId("purchase-load-status");
+  const isNew = key === "new";
+  purchaseForm.hidden = true;
+  purchaseForm.reset();
+  purchaseLines.replaceChildren();
+  purchaseState.order = null;
+  byId("purchase-fields").disabled = false;
+  byId("purchase-editor-title").textContent = isNew ? "新建采购单" : `采购单 ${purchaseNumber(key)}`;
+  purchaseStatus(byId("purchase-form-status"));
+  purchaseStatus(status, isNew ? "" : "正在读取采购单…");
+  try {
+    const item = isNew ? null : await request(`${purchaseListPath}/${key}`);
+    if (sequence !== purchaseState.editorRequest) return;
+    purchaseState.order = item;
+    purchaseForm.elements.date.value = item?.date || localPurchaseDate();
+    fillForm(purchaseForm, item || {}, ["supplier", "notes"]);
+    for (const line of item?.lines || []) appendPurchaseLine(line);
+    updatePurchaseCatalog();
+    purchaseForm.hidden = false;
+    purchaseStatus(status, purchaseState.savedID === item?.id ? "采购单已保存" : "");
+    purchaseState.savedID = 0;
+  } catch (error) {
+    if (sequence === purchaseState.editorRequest) purchaseStatus(status, error.message, true);
+  }
+}
+
+function appendPurchaseLine(entry) {
+  const line = byId("purchase-line-template").content.firstElementChild.cloneNode(true);
+  if (entry) {
+    line.dataset.number = entry.number;
+    line.querySelector(".purchase-catalog").remove();
+    line.querySelector(".purchase-snapshot").hidden = false;
+    line.querySelector("[data-purchase-product]").textContent = entry.productName;
+    line.querySelector("[data-purchase-sku]").textContent = entry.skuCode === entry.skuName ? entry.skuCode : `${entry.skuCode} · ${entry.skuName}`;
+    line.querySelector('[name="quantity"]').value = entry.quantity;
+    line.querySelector('[name="unitPrice"]').value = entry.unitPrice10000 / 10000;
+  } else {
+    line.querySelector(".purchase-snapshot").remove();
+    renderLineCatalog(line);
+  }
+  purchaseLines.append(line);
+  return line;
+}
+
+function updatePurchaseCatalog() {
+  if (!purchaseLines.children.length && state.products.some((item) => item.skus.length)) appendPurchaseLine();
+  for (const line of purchaseLines.children) {
+    if (!line.dataset.number) renderLineCatalog(line);
+  }
+  updatePurchaseLineControls();
+}
+
+function updatePurchaseLineControls() {
+  const count = purchaseLines.children.length;
+  const hasCatalog = state.products.some((item) => item.skus.length);
+  byId("add-purchase-line").disabled = !hasCatalog || count >= maxPurchaseLines;
+  byId("save-purchase").disabled = !count;
+  byId("purchase-catalog-empty").hidden = hasCatalog || count > 0;
+  Array.from(purchaseLines.children).forEach((line, index) => {
+    line.setAttribute("aria-label", `第 ${index + 1} 行 SKU`);
+    const remove = line.querySelector("[data-remove-purchase]");
+    remove.hidden = count === 1 && !hasCatalog;
+    remove.setAttribute("aria-label", `移除第 ${index + 1} 行 SKU`);
+  });
+  updatePurchaseTotal();
+}
+
+function updatePurchaseTotal() {
+  let total = 0n;
+  for (const line of purchaseLines.children) {
+    const quantity = line.querySelector('[name="quantity"]');
+    const price = line.querySelector('[name="unitPrice"]');
+    const subtotal = line.querySelector("[data-purchase-subtotal]");
+    if (!quantity.validity.valid || !price.validity.valid) {
+      subtotal.textContent = "—";
+      continue;
+    }
+    const units = BigInt(Math.round(price.valueAsNumber * 10000));
+    const cents = (BigInt(quantity.valueAsNumber) * units + 50n) / 100n;
+    total += cents;
+    subtotal.textContent = purchaseMoney(cents);
+  }
+  byId("purchase-total").textContent = purchaseMoney(total);
+}
+
+async function prefillPurchasePrice(line) {
+  const product = line.querySelector('[name="productId"]');
+  const sku = line.querySelector('[name="skuCode"]');
+  const price = line.querySelector('[name="unitPrice"]');
+  const productID = product.value;
+  const code = sku.value;
+  const sequence = (purchaseCostRequests.get(line) || 0) + 1;
+  purchaseCostRequests.set(line, sequence);
+  price.value = "";
+  updatePurchaseTotal();
+  if (!productID || !code) return;
+  try {
+    const item = await request(`/products/${productID}`);
+    if (purchaseCostRequests.get(line) !== sequence || !line.isConnected || state.view !== "purchase-editor" ||
+      product.value !== productID || sku.value !== code || price.value) return;
+    const entry = item.skus.find((entry) => entry.code === code);
+    if (entry && entry.cost <= Number(price.max)) {
+      price.value = String(Math.round(entry.cost * 10000) / 10000);
+      updatePurchaseTotal();
+    }
+  } catch (error) {
+    if (purchaseCostRequests.get(line) === sequence && line.isConnected && state.view === "purchase-editor" && !workspace.hidden) {
+      purchaseStatus(byId("purchase-form-status"), `读取档案成本失败，可手动填写采购单价。${error.message}`, true);
+    }
+  }
+}
+
+async function savePurchase(event) {
+  event.preventDefault();
+  const fields = byId("purchase-fields");
+  if (fields.disabled || !purchaseLines.children.length) return;
+  const sequence = purchaseState.editorRequest;
+  const item = purchaseState.order;
+  const status = byId("purchase-form-status");
+  const lines = Array.from(purchaseLines.children, (line) => {
+    const quantity = line.querySelector('[name="quantity"]').valueAsNumber;
+    const unitPrice10000 = Math.round(line.querySelector('[name="unitPrice"]').valueAsNumber * 10000);
+    if (line.dataset.number) return { number: Number(line.dataset.number), quantity, unitPrice10000 };
+    return {
+      productId: Number(line.querySelector('[name="productId"]').value),
+      skuCode: line.querySelector('[name="skuCode"]').value,
+      quantity, unitPrice10000,
+    };
+  });
+  const { date, supplier, notes } = purchaseForm.elements;
+  const body = { date: date.value, supplier: supplier.value, notes: notes.value, revision: item?.revision || 0, lines };
+  fields.disabled = true;
+  purchaseStatus(status, "正在保存采购单…");
+  try {
+    const result = await request(item ? `${purchaseListPath}/${item.id}` : purchaseListPath, { method: item ? "PUT" : "POST", body });
+    if (sequence !== purchaseState.editorRequest) return;
+    purchaseState.savedID = result.id;
+    const hash = `#purchase-orders/${result.id}`;
+    if (hash === location.hash) navigate();
+    else location.hash = hash;
+  } catch (error) {
+    if (sequence === purchaseState.editorRequest) purchaseStatus(status, error.message, true);
+  } finally {
+    if (sequence === purchaseState.editorRequest) fields.disabled = false;
+  }
 }
 
 function prepareProduct(item, draft) {
@@ -1759,7 +2013,7 @@ profitLines.addEventListener("change", (event) => {
   if (event.target.name !== "productId") return;
   const line = event.target.closest(".profit-line");
   line.querySelector('[name="skuCode"]').value = "";
-  renderProfitSKUs(line, true);
+  renderLineSKUs(line, true);
 });
 profitForm.addEventListener("input", clearOrderProfitResult);
 byId("reset-profit").addEventListener("click", () => {
@@ -1804,6 +2058,56 @@ profitForm.addEventListener("submit", async (event) => {
     if (sequence === profitRequest) calculateProfit.disabled = false;
   }
 });
+purchaseFilters.addEventListener("submit", (event) => {
+  event.preventDefault();
+  searchPurchases();
+});
+byId("clear-purchase-filters").addEventListener("click", () => {
+  purchaseFilters.reset();
+  searchPurchases();
+  purchaseFilters.elements.q.focus();
+});
+byId("previous-purchases").addEventListener("click", () => {
+  purchaseState.offset -= purchasesPerPage;
+  loadPurchaseOrders();
+});
+byId("next-purchases").addEventListener("click", () => {
+  purchaseState.offset += purchasesPerPage;
+  loadPurchaseOrders();
+});
+byId("add-purchase-line").addEventListener("click", () => {
+  const line = appendPurchaseLine();
+  updatePurchaseLineControls();
+  line.querySelector('[name="productId"]').focus();
+});
+purchaseLines.addEventListener("click", (event) => {
+  const remove = event.target.closest("[data-remove-purchase]");
+  if (!remove) return;
+  const line = remove.closest(".purchase-line");
+  const next = line.nextElementSibling || line.previousElementSibling;
+  line.remove();
+  updatePurchaseLineControls();
+  const focus = next?.querySelector('[name="productId"], [name="quantity"]') || byId("add-purchase-line");
+  focus.focus();
+});
+purchaseLines.addEventListener("change", (event) => {
+  const name = event.target.name;
+  if (name !== "productId" && name !== "skuCode") return;
+  const line = event.target.closest(".purchase-line");
+  if (name === "productId") {
+    line.querySelector('[name="skuCode"]').value = "";
+    renderLineSKUs(line, true);
+  }
+  prefillPurchasePrice(line);
+});
+purchaseForm.addEventListener("input", (event) => {
+  if (event.target.name === "unitPrice") {
+    const line = event.target.closest(".purchase-line");
+    purchaseCostRequests.set(line, (purchaseCostRequests.get(line) || 0) + 1);
+  }
+  if (event.target.name === "unitPrice" || event.target.name === "quantity") updatePurchaseTotal();
+});
+purchaseForm.addEventListener("submit", savePurchase);
 byId("product-search").addEventListener("input", () => {
   state.productPage = 0;
   renderProducts();

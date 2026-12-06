@@ -77,7 +77,7 @@ CREATE TABLE IF NOT EXISTS mcp_credentials (
 	id INTEGER PRIMARY KEY CHECK (id = 1),
 	token_digest BLOB NOT NULL CHECK (length(token_digest) = 32)
 );
-` + marketSchema + skuSchema
+` + marketSchema + skuSchema + purchaseOrderSchema
 
 const skuImagePosition = -2
 

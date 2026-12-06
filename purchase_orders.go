@@ -1,0 +1,323 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+)
+
+const purchaseOrderSchema = `
+CREATE TABLE IF NOT EXISTS purchase_orders (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	purchase_date TEXT NOT NULL,
+	supplier TEXT NOT NULL,
+	notes TEXT NOT NULL,
+	revision INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS purchase_orders_by_date ON purchase_orders(purchase_date DESC, id DESC);
+CREATE TABLE IF NOT EXISTS purchase_order_lines (
+	order_id INTEGER NOT NULL REFERENCES purchase_orders(id) ON DELETE CASCADE,
+	line_number INTEGER NOT NULL,
+	product_name TEXT NOT NULL,
+	sku_code TEXT NOT NULL,
+	sku_name TEXT NOT NULL,
+	quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 1000000),
+	unit_price_10000 INTEGER NOT NULL CHECK (unit_price_10000 BETWEEN 0 AND 1000000000000),
+	PRIMARY KEY (order_id, line_number)
+);`
+
+const (
+	purchasePageSize     = 50
+	maxPurchaseLines     = 100
+	maxPurchaseQuantity  = 1_000_000
+	maxPurchaseUnitPrice = 1_000_000_000_000 // 100 million CNY in ten-thousandths.
+)
+
+var (
+	errPurchaseConflict = errors.New("采购单已在其他窗口更新，请打开最新版本后再编辑")
+	errPurchaseLine     = errors.New("请检查采购明细")
+)
+
+type purchaseOrderSummary struct {
+	ID         int64  `json:"id"`
+	Date       string `json:"date"`
+	Supplier   string `json:"supplier"`
+	LineCount  int    `json:"lineCount"`
+	TotalCents int64  `json:"totalCents,string"`
+}
+
+type purchaseOrder struct {
+	purchaseOrderSummary
+	Notes    string         `json:"notes"`
+	Revision int64          `json:"revision"`
+	Lines    []purchaseLine `json:"lines"`
+}
+
+type purchaseLine struct {
+	Number         int    `json:"number"`
+	ProductName    string `json:"productName"`
+	SKUCode        string `json:"skuCode"`
+	SKUName        string `json:"skuName"`
+	Quantity       int64  `json:"quantity"`
+	UnitPrice10000 int64  `json:"unitPrice10000"`
+}
+
+func (line purchaseLine) subtotalCents() int64 {
+	return (line.Quantity*line.UnitPrice10000 + 50) / 100
+}
+
+type purchaseOrderInput struct {
+	Date     string              `json:"date"`
+	Supplier string              `json:"supplier"`
+	Notes    string              `json:"notes"`
+	Revision int64               `json:"revision"`
+	Lines    []purchaseLineInput `json:"lines"`
+}
+
+type purchaseLineInput struct {
+	Number         int    `json:"number"`
+	ProductID      int64  `json:"productId"`
+	SKUCode        string `json:"skuCode"`
+	Quantity       int64  `json:"quantity"`
+	UnitPrice10000 *int64 `json:"unitPrice10000"`
+}
+
+func validPurchaseDate(value string) bool {
+	_, err := time.Parse(time.DateOnly, value)
+	return len(value) == 10 && value >= "0001-01-01" && err == nil
+}
+
+func (input *purchaseOrderInput) validate(id int64) error {
+	input.Supplier = strings.TrimSpace(input.Supplier)
+	input.Notes = strings.TrimSpace(input.Notes)
+	if !validPurchaseDate(input.Date) {
+		return errors.New("请填写有效的采购日期")
+	}
+	if input.Supplier == "" || !fits(input.Supplier, 120) || !fits(input.Notes, 2000) {
+		return errors.New("请填写供应商名称（最多 120 字），备注最多 2,000 字")
+	}
+	if (id == 0 && input.Revision != 0) || (id != 0 && input.Revision < 1) {
+		return errors.New("采购单版本无效")
+	}
+	if len(input.Lines) == 0 || len(input.Lines) > maxPurchaseLines {
+		return errors.New("每张采购单需要 1–100 条 SKU 明细")
+	}
+	seen := make(map[int]bool)
+	for index, line := range input.Lines {
+		if line.Quantity < 1 || line.Quantity > maxPurchaseQuantity || line.UnitPrice10000 == nil || *line.UnitPrice10000 < 0 || *line.UnitPrice10000 > maxPurchaseUnitPrice {
+			return fmt.Errorf("第 %d 行请填写有效的数量和单价", index+1)
+		}
+		if line.Number == 0 {
+			if line.ProductID <= 0 || line.SKUCode == "" || !fits(line.SKUCode, 80) {
+				return fmt.Errorf("第 %d 行请选择商品和 SKU", index+1)
+			}
+		} else if id == 0 || line.Number < 1 || line.Number > maxPurchaseLines || seen[line.Number] || line.ProductID != 0 || line.SKUCode != "" {
+			return fmt.Errorf("第 %d 行的原采购明细无效", index+1)
+		} else {
+			seen[line.Number] = true
+		}
+	}
+	return nil
+}
+
+func (data *store) listPurchaseOrders(ctx *gin.Context) {
+	search := strings.TrimSpace(ctx.Query("q"))
+	from, to := ctx.Query("from"), ctx.Query("to")
+	var offset int64
+	var err error
+	if raw := ctx.Query("offset"); raw != "" {
+		offset, err = strconv.ParseInt(raw, 10, 32)
+	}
+	if err != nil || offset < 0 || !fits(search, 120) || from != "" && !validPurchaseDate(from) ||
+		to != "" && !validPurchaseDate(to) || from != "" && to != "" && from > to {
+		badRequest(ctx, errors.New("请检查搜索词或采购日期范围"))
+		return
+	}
+	rows, err := data.db.QueryContext(ctx.Request.Context(), `SELECT p.id, p.purchase_date, p.supplier,
+		(SELECT COUNT(*) FROM purchase_order_lines WHERE order_id=p.id),
+		(SELECT SUM((quantity * unit_price_10000 + 50) / 100) FROM purchase_order_lines WHERE order_id=p.id)
+		FROM purchase_orders p
+		WHERE (?1='' OR p.purchase_date>=?1) AND (?2='' OR p.purchase_date<=?2)
+		AND (?3='' OR instr(lower(p.supplier), lower(?3))>0 OR instr(lower(printf('CG-%06d', p.id)), lower(?3))>0 OR EXISTS (
+			SELECT 1 FROM purchase_order_lines WHERE order_id=p.id AND instr(lower(sku_code), lower(?3))>0
+		))
+		ORDER BY p.purchase_date DESC, p.id DESC LIMIT ?4 OFFSET ?5`, from, to, search, purchasePageSize+1, offset)
+	if err != nil {
+		storageError(ctx, err)
+		return
+	}
+	defer rows.Close()
+	items := make([]purchaseOrderSummary, 0)
+	for rows.Next() {
+		var item purchaseOrderSummary
+		if err := rows.Scan(&item.ID, &item.Date, &item.Supplier, &item.LineCount, &item.TotalCents); err != nil {
+			storageError(ctx, err)
+			return
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		storageError(ctx, err)
+		return
+	}
+	hasMore := len(items) > purchasePageSize
+	if hasMore {
+		items = items[:purchasePageSize]
+	}
+	ctx.JSON(http.StatusOK, gin.H{"items": items, "hasMore": hasMore})
+}
+
+func (data *store) getPurchaseOrder(ctx *gin.Context) {
+	id, ok := writeID(ctx)
+	if !ok {
+		return
+	}
+	request := ctx.Request.Context()
+	tx, err := data.db.BeginTx(request, nil)
+	if err != nil {
+		storageError(ctx, err)
+		return
+	}
+	defer tx.Rollback()
+	item, err := readPurchaseOrder(request, tx, id)
+	if err != nil {
+		storageError(ctx, err)
+		return
+	}
+	ctx.JSON(http.StatusOK, item)
+}
+
+func readPurchaseOrder(ctx context.Context, tx *sql.Tx, id int64) (purchaseOrder, error) {
+	var item purchaseOrder
+	item.ID = id
+	err := tx.QueryRowContext(ctx, `SELECT purchase_date, supplier, notes, revision FROM purchase_orders WHERE id=?`, id).
+		Scan(&item.Date, &item.Supplier, &item.Notes, &item.Revision)
+	if err != nil {
+		return item, err
+	}
+	err = eachRow(ctx, tx, `SELECT line_number, product_name, sku_code, sku_name, quantity, unit_price_10000
+		FROM purchase_order_lines WHERE order_id=? ORDER BY line_number`, []any{id}, func(row *sql.Rows) error {
+		var line purchaseLine
+		if err := row.Scan(&line.Number, &line.ProductName, &line.SKUCode, &line.SKUName, &line.Quantity, &line.UnitPrice10000); err != nil {
+			return err
+		}
+		item.Lines = append(item.Lines, line)
+		item.TotalCents += line.subtotalCents()
+		return nil
+	})
+	item.LineCount = len(item.Lines)
+	return item, err
+}
+
+func (data *store) writePurchaseOrder(ctx *gin.Context) {
+	id, ok := writeID(ctx)
+	if !ok {
+		return
+	}
+	var input purchaseOrderInput
+	if err := readJSON(ctx, &input); err != nil {
+		badRequest(ctx, err)
+		return
+	}
+	if err := input.validate(id); err != nil {
+		badRequest(ctx, err)
+		return
+	}
+	savedID, err := data.savePurchaseOrder(ctx.Request.Context(), id, input)
+	switch {
+	case errors.Is(err, errPurchaseConflict):
+		ctx.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case errors.Is(err, errPurchaseLine):
+		badRequest(ctx, err)
+	case err != nil:
+		storageError(ctx, err)
+	case id == 0:
+		ctx.JSON(http.StatusCreated, gin.H{"id": savedID})
+	default:
+		ctx.JSON(http.StatusOK, gin.H{"id": savedID})
+	}
+}
+
+func (data *store) savePurchaseOrder(ctx context.Context, id int64, input purchaseOrderInput) (int64, error) {
+	tx, err := data.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	previous := make(map[int]purchaseLine)
+	if id != 0 {
+		item, err := readPurchaseOrder(ctx, tx, id)
+		if err != nil {
+			return 0, err
+		}
+		if item.Revision != input.Revision {
+			return 0, errPurchaseConflict
+		}
+		for _, line := range item.Lines {
+			previous[line.Number] = line
+		}
+	}
+
+	lines := make([]purchaseLine, 0, len(input.Lines))
+	for index, entry := range input.Lines {
+		line, err := purchaseLineSnapshot(ctx, tx, entry, previous)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, fmt.Errorf("%w：第 %d 行的商品或 SKU 已不存在，请重新选择", errPurchaseLine, index+1)
+		}
+		if err != nil {
+			return 0, err
+		}
+		lines = append(lines, line)
+	}
+
+	if id == 0 {
+		err = tx.QueryRowContext(ctx, `INSERT INTO purchase_orders(purchase_date, supplier, notes) VALUES (?, ?, ?) RETURNING id`,
+			input.Date, input.Supplier, input.Notes).Scan(&id)
+	} else {
+		err = changed(tx.ExecContext(ctx, `UPDATE purchase_orders SET purchase_date=?, supplier=?, notes=?, revision=revision+1
+			WHERE id=? AND revision=?`, input.Date, input.Supplier, input.Notes, id, input.Revision))
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, errPurchaseConflict
+		}
+	}
+	if err != nil {
+		return 0, err
+	}
+	if len(previous) > 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM purchase_order_lines WHERE order_id=?`, id); err != nil {
+			return 0, err
+		}
+	}
+	for index, line := range lines {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO purchase_order_lines
+			(order_id, line_number, product_name, sku_code, sku_name, quantity, unit_price_10000) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			id, index+1, line.ProductName, line.SKUCode, line.SKUName, line.Quantity, line.UnitPrice10000); err != nil {
+			return 0, err
+		}
+	}
+	return id, tx.Commit()
+}
+
+func purchaseLineSnapshot(ctx context.Context, tx *sql.Tx, entry purchaseLineInput, previous map[int]purchaseLine) (purchaseLine, error) {
+	var line purchaseLine
+	if entry.Number != 0 {
+		var exists bool
+		line, exists = previous[entry.Number]
+		if !exists {
+			return line, sql.ErrNoRows
+		}
+	} else if err := tx.QueryRowContext(ctx, `SELECT p.name, s.code, s.name FROM skus s JOIN products p ON p.id=s.product_id
+		WHERE s.product_id=? AND s.code=?`, entry.ProductID, entry.SKUCode).Scan(&line.ProductName, &line.SKUCode, &line.SKUName); err != nil {
+		return line, err
+	}
+	line.Quantity = entry.Quantity
+	line.UnitPrice10000 = *entry.UnitPrice10000
+	return line, nil
+}
