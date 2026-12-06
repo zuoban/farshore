@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS purchase_order_lines (
 	order_id INTEGER NOT NULL REFERENCES purchase_orders(id) ON DELETE CASCADE,
 	line_number INTEGER NOT NULL,
 	product_name TEXT NOT NULL,
+	product_id INTEGER,
 	sku_code TEXT NOT NULL,
 	sku_name TEXT NOT NULL,
 	quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 1000000),
@@ -71,6 +72,7 @@ type purchaseOrder struct {
 
 type purchaseLine struct {
 	Number         int    `json:"number"`
+	ProductID      int64  `json:"productId,omitempty"`
 	ProductName    string `json:"productName"`
 	SKUCode        string `json:"skuCode"`
 	SKUName        string `json:"skuName"`
@@ -226,10 +228,10 @@ func readPurchaseOrder(ctx context.Context, tx *sql.Tx, id int64) (purchaseOrder
 	if err != nil {
 		return item, err
 	}
-	err = eachRow(ctx, tx, `SELECT line_number, product_name, sku_code, sku_name, quantity, unit_price_10000
+	err = eachRow(ctx, tx, `SELECT line_number, COALESCE(product_id, 0), product_name, sku_code, sku_name, quantity, unit_price_10000
 		FROM purchase_order_lines WHERE order_id=? ORDER BY line_number`, []any{id}, func(row *sql.Rows) error {
 		var line purchaseLine
-		if err := row.Scan(&line.Number, &line.ProductName, &line.SKUCode, &line.SKUName, &line.Quantity, &line.UnitPrice10000); err != nil {
+		if err := row.Scan(&line.Number, &line.ProductID, &line.ProductName, &line.SKUCode, &line.SKUName, &line.Quantity, &line.UnitPrice10000); err != nil {
 			return err
 		}
 		item.Lines = append(item.Lines, line)
@@ -237,7 +239,52 @@ func readPurchaseOrder(ctx context.Context, tx *sql.Tx, id int64) (purchaseOrder
 		return nil
 	})
 	item.LineCount = len(item.Lines)
+	item.Lines = groupPurchaseLines(item.Lines)
 	return item, err
+}
+
+func groupPurchaseLines(lines []purchaseLine) []purchaseLine {
+	type productKey struct {
+		id   int64
+		name string
+	}
+	idsByName := make(map[string]int64)
+	for _, line := range lines {
+		if line.ProductID == 0 {
+			continue
+		}
+		if id, exists := idsByName[line.ProductName]; !exists || id == line.ProductID {
+			idsByName[line.ProductName] = line.ProductID
+		} else {
+			idsByName[line.ProductName] = -1
+		}
+	}
+
+	positions := make(map[productKey]int)
+	var groups [][]purchaseLine
+	for _, line := range lines {
+		key := productKey{id: line.ProductID}
+		if key.id == 0 {
+			// Legacy lines can join a known product only when its name identifies a single group.
+			if id := idsByName[line.ProductName]; id > 0 {
+				key.id = id
+			} else {
+				key.name = line.ProductName
+			}
+		}
+		position, exists := positions[key]
+		if !exists {
+			position = len(groups)
+			positions[key] = position
+			groups = append(groups, nil)
+		}
+		groups[position] = append(groups[position], line)
+	}
+	grouped := lines[:0]
+	for _, group := range groups {
+		grouped = append(grouped, group...)
+	}
+	return grouped
 }
 
 func (data *store) writePurchaseOrder(ctx *gin.Context) {
@@ -330,8 +377,8 @@ func (data *store) savePurchaseOrder(ctx context.Context, id int64, input purcha
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO purchase_order_lines
-			(order_id, line_number, product_name, sku_code, sku_name, quantity, unit_price_10000) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			id, index+1, line.ProductName, line.SKUCode, line.SKUName, line.Quantity, line.UnitPrice10000); err != nil {
+			(order_id, line_number, product_id, product_name, sku_code, sku_name, quantity, unit_price_10000) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, index+1, line.ProductID, line.ProductName, line.SKUCode, line.SKUName, line.Quantity, line.UnitPrice10000); err != nil {
 			return 0, err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO purchase_line_images(order_id, line_number, media_type, content)
@@ -356,8 +403,8 @@ func purchaseLineSnapshot(ctx context.Context, tx *sql.Tx, entry purchaseLineInp
 		if !exists {
 			return line, sql.ErrNoRows
 		}
-	} else if err := tx.QueryRowContext(ctx, `SELECT p.name, s.code, s.name FROM skus s JOIN products p ON p.id=s.product_id
-		WHERE s.product_id=? AND s.code=?`, entry.ProductID, entry.SKUCode).Scan(&line.ProductName, &line.SKUCode, &line.SKUName); err != nil {
+	} else if err := tx.QueryRowContext(ctx, `SELECT p.id, p.name, s.code, s.name FROM skus s JOIN products p ON p.id=s.product_id
+		WHERE s.product_id=? AND s.code=?`, entry.ProductID, entry.SKUCode).Scan(&line.ProductID, &line.ProductName, &line.SKUCode, &line.SKUName); err != nil {
 		return line, err
 	}
 	line.Quantity = entry.Quantity

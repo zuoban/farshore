@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	purchaseLabelSheet        = "采购单条码"
+	purchaseLabelSheet        = "采购单标签"
 	purchaseLabelImageSize    = 192
 	purchaseLabelImagePadding = 8
 )
@@ -81,7 +81,7 @@ func formatPurchaseLabelSheet(book *excelize.File, lines int) error {
 	if err := book.SetRowHeight(sheet, 1, 25); err != nil {
 		return err
 	}
-	if err := book.SetSheetRow(sheet, "A1", &[]string{"商品名称", "SKU 名称", "SKU 图片", "SKU 编码", "采购数量", "二维码"}); err != nil {
+	if err := book.SetSheetRow(sheet, "A1", &[]string{"商品名称", "SKU 名称", "SKU 图片", "SKU 编码", "采购数量", "标签"}); err != nil {
 		return err
 	}
 	header, err := book.NewStyle(&excelize.Style{
@@ -102,13 +102,18 @@ func formatPurchaseLabelSheet(book *excelize.File, lines int) error {
 	if err != nil {
 		return err
 	}
-	return book.SetCellStyle(sheet, "A2", "F"+strconv.Itoa(lines+1), body)
+	return book.SetCellStyle(sheet, "A2", "E"+strconv.Itoa(lines+1), body)
 }
 
 func writePurchaseLabelRow(book *excelize.File, row int, line purchaseLine, file upload) error {
 	const sheet = purchaseLabelSheet
 	rowNumber := strconv.Itoa(row)
-	if err := book.SetRowHeight(sheet, row, (purchaseLabelImageSize+2*purchaseLabelImagePadding)*0.75); err != nil {
+	label, err := encodePurchaseLabel(line.SKUCode, line.SKUName)
+	if err != nil {
+		return err
+	}
+	const rowHeight = (purchaseLabelImageSize + 2*purchaseLabelImagePadding) * 0.75
+	if err := book.SetRowHeight(sheet, row, rowHeight); err != nil {
 		return err
 	}
 	var photoStatus any = "无 SKU 图片"
@@ -127,11 +132,8 @@ func writePurchaseLabelRow(book *excelize.File, row int, line purchaseLine, file
 	if err := book.SetSheetRow(sheet, "A"+rowNumber, &values); err != nil {
 		return err
 	}
-	qr, err := encodeSKUQR(line.SKUCode, 2*purchaseLabelImageSize)
-	if err != nil {
-		return err
-	}
-	return addPurchaseLabelPicture(book, "F"+rowNumber, line.SKUCode, qr, 0.5, purchaseLabelImagePadding, purchaseLabelImagePadding)
+	const scale = float64(purchaseLabelImageSize) / purchaseLabelPixels
+	return addPurchaseLabelPicture(book, "F"+rowNumber, line.SKUCode+" · "+line.SKUName, label, scale, purchaseLabelImagePadding, purchaseLabelImagePadding)
 }
 
 func addPurchaseLabelPicture(book *excelize.File, cell, alt string, data []byte, scale float64, offsetX, offsetY int) error {

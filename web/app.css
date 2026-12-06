@@ -250,6 +250,13 @@ td .button { min-height: 32px; padding: 4px 8px; }
 #purchase-rows td { overflow-wrap: anywhere; }
 #purchase-fields { display: grid; min-width: 0; gap: 16px; border: 0; padding: 0; margin: 0; }
 #purchase-form-status { margin-top: 12px; }
+.purchase-product-title {
+  padding: 8px 24px;
+  border-top: 1px solid var(--line);
+  background: var(--raised);
+  overflow-wrap: anywhere;
+}
+.purchase-product-title + .purchase-line { border-top: 0; }
 .purchase-line {
   display: grid;
   grid-template-columns: minmax(220px, 2fr) minmax(74px, .55fr) minmax(120px, .85fr) minmax(85px, .65fr) auto;
@@ -290,7 +297,7 @@ td .button { min-height: 32px; padding: 4px 8px; }
 @media (max-width: 760px) {
   .purchase-filters, .purchase-info, .purchase-line { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .purchase-filters > :first-child, .purchase-filters .table-actions { grid-column: 1 / -1; }
-  .purchase-filters, .purchase-line, .purchase-status, .purchase-total { padding-inline: 16px; }
+  .purchase-filters, .purchase-product-title, .purchase-line, .purchase-status, .purchase-total { padding-inline: 16px; }
   .purchase-line > button { justify-self: end; }
   #purchase-form :is(input, select, textarea), #purchase-filters input { font-size: 16px; }
 }

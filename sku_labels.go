@@ -39,6 +39,18 @@ func skuLabelQR(ctx *gin.Context) {
 }
 
 func encodeSKUQR(code string, size int) ([]byte, error) {
+	img, err := drawSKUQR(code, size)
+	if err != nil {
+		return nil, err
+	}
+	var content bytes.Buffer
+	if err := png.Encode(&content, img); err != nil {
+		return nil, err
+	}
+	return content.Bytes(), nil
+}
+
+func drawSKUQR(code string, size int) (*image.Paletted, error) {
 	matrix, err := qrcode.NewQRCodeWriter().Encode(code, gozxing.BarcodeFormat_QR_CODE, size, size, map[gozxing.EncodeHintType]any{
 		gozxing.EncodeHintType_CHARACTER_SET:    "UTF-8",
 		gozxing.EncodeHintType_ERROR_CORRECTION: "M",
@@ -55,9 +67,5 @@ func encodeSKUQR(code string, size int) ([]byte, error) {
 			}
 		}
 	}
-	var content bytes.Buffer
-	if err := png.Encode(&content, img); err != nil {
-		return nil, err
-	}
-	return content.Bytes(), nil
+	return img, nil
 }

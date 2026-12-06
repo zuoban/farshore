@@ -6,6 +6,7 @@ RUN go mod download
 
 COPY *.go ./
 COPY web/ ./web/
+COPY fonts/ ./fonts/
 ARG TARGETOS
 ARG TARGETARCH
 RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
@@ -18,6 +19,7 @@ FROM scratch
 LABEL org.opencontainers.image.source="https://github.com/zuoban/farshore"
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /rootfs/ /
+COPY --from=build /src/fonts/*-OFL.txt /licenses/
 
 ENV ADDR=0.0.0.0:8080 \
     DB_PATH=/data/farshore.sqlite

@@ -5,3 +5,5 @@
 !*.go
 !web/
 !web/**
+!fonts/
+!fonts/**

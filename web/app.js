@@ -846,6 +846,8 @@ function appendPurchaseLine(entry) {
   const line = byId("purchase-line-template").content.firstElementChild.cloneNode(true);
   if (entry) {
     line.dataset.number = entry.number;
+    line.dataset.productId = entry.productId || "";
+    line.dataset.productName = entry.productName;
     line.querySelector(".purchase-catalog").remove();
     line.querySelector(".purchase-snapshot").hidden = false;
     line.querySelector("[data-purchase-product]").textContent = entry.productName;
@@ -860,21 +862,67 @@ function appendPurchaseLine(entry) {
   return line;
 }
 
+function purchaseLineRows() {
+  return Array.from(purchaseLines.querySelectorAll(".purchase-line"));
+}
+
+function groupPurchaseLineRows(rows) {
+  const entries = rows.map((row) => {
+    if (row.dataset.number) return { row, id: row.dataset.productId, name: row.dataset.productName };
+    const select = row.querySelector('[name="productId"]');
+    return { row, id: select.value, name: select.value ? select.selectedOptions[0].textContent : "" };
+  });
+  const idsByName = new Map();
+  for (const { id, name } of entries) {
+    if (!id) continue;
+    const knownID = idsByName.get(name);
+    idsByName.set(name, knownID === undefined || knownID === id ? id : null);
+  }
+
+  const groups = new Map();
+  for (const entry of entries) {
+    const id = entry.id || idsByName.get(entry.name);
+    const key = id ? `id:${id}` : `name:${entry.name}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(entry);
+  }
+
+  const focus = document.activeElement;
+  const wasFocused = purchaseLines.contains(focus);
+  const fragment = document.createDocumentFragment();
+  for (const group of groups.values()) {
+    const name = group[0].name;
+    const section = node("div", undefined, "purchase-product-group");
+    if (name) section.append(node("h3", name, "purchase-product-title"));
+    for (const entry of group) {
+      const snapshotName = entry.row.querySelector("[data-purchase-product]");
+      if (snapshotName) snapshotName.hidden = entry.name === name;
+      section.append(entry.row);
+    }
+    fragment.append(section);
+  }
+  purchaseLines.replaceChildren(fragment);
+  if (wasFocused) focus.focus({ preventScroll: true });
+}
+
 function updatePurchaseCatalog() {
-  if (!purchaseLines.children.length && state.products.some((item) => item.skus.length)) appendPurchaseLine();
-  for (const line of purchaseLines.children) {
+  const rows = purchaseLineRows();
+  if (!rows.length && state.products.some((item) => item.skus.length)) rows.push(appendPurchaseLine());
+  for (const line of rows) {
     if (!line.dataset.number) renderLineCatalog(line);
   }
   updatePurchaseLineControls();
 }
 
 function updatePurchaseLineControls() {
-  const count = purchaseLines.children.length;
+  groupPurchaseLineRows(purchaseLineRows());
+  const rows = purchaseLineRows();
+  const count = rows.length;
   const hasCatalog = state.products.some((item) => item.skus.length);
   byId("add-purchase-line").disabled = !hasCatalog || count >= maxPurchaseLines;
   byId("save-purchase").disabled = !count;
   byId("purchase-catalog-empty").hidden = hasCatalog || count > 0;
-  Array.from(purchaseLines.children).forEach((line, index) => {
+  rows.forEach((line, index) => {
     line.setAttribute("aria-label", `第 ${index + 1} 行 SKU`);
     const remove = line.querySelector("[data-remove-purchase]");
     remove.hidden = count === 1 && !hasCatalog;
@@ -885,7 +933,7 @@ function updatePurchaseLineControls() {
 
 function updatePurchaseTotal() {
   let total = 0n;
-  for (const line of purchaseLines.children) {
+  for (const line of purchaseLineRows()) {
     const quantity = line.querySelector('[name="quantity"]');
     const price = line.querySelector('[name="unitPrice"]');
     const subtotal = line.querySelector("[data-purchase-subtotal]");
@@ -931,11 +979,12 @@ async function prefillPurchasePrice(line) {
 async function savePurchase(event) {
   event.preventDefault();
   const fields = byId("purchase-fields");
-  if (fields.disabled || !purchaseLines.children.length) return;
+  const rows = purchaseLineRows();
+  if (fields.disabled || !rows.length) return;
   const sequence = purchaseState.editorRequest;
   const item = purchaseState.order;
   const status = byId("purchase-form-status");
-  const lines = Array.from(purchaseLines.children, (line) => {
+  const lines = rows.map((line) => {
     const quantity = line.querySelector('[name="quantity"]').valueAsNumber;
     const unitPrice10000 = Math.round(line.querySelector('[name="unitPrice"]').valueAsNumber * 10000);
     if (line.dataset.number) return { number: Number(line.dataset.number), quantity, unitPrice10000 };
@@ -2274,7 +2323,9 @@ purchaseLines.addEventListener("click", (event) => {
   const remove = event.target.closest("[data-remove-purchase]");
   if (!remove) return;
   const line = remove.closest(".purchase-line");
-  const next = line.nextElementSibling || line.previousElementSibling;
+  const rows = purchaseLineRows();
+  const index = rows.indexOf(line);
+  const next = rows[index + 1] || rows[index - 1];
   line.remove();
   updatePurchaseLineControls();
   const focus = next?.querySelector('[name="productId"], [name="quantity"]') || byId("add-purchase-line");
@@ -2287,6 +2338,7 @@ purchaseLines.addEventListener("change", (event) => {
   if (name === "productId") {
     line.querySelector('[name="skuCode"]').value = "";
     renderLineSKUs(line, true);
+    updatePurchaseLineControls();
   }
   prefillPurchasePrice(line);
 });

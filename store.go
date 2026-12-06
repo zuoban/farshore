@@ -141,7 +141,7 @@ func initializeStore(db *sql.DB) error {
 	if _, err := tx.Exec(schema); err != nil {
 		return err
 	}
-	var marketFreight, marketDiscount, marketFixedFeeCNY, legacyMarketRate, legacyAutoRate, legacyProductFreight, productLogistics, legacySKUs, legacyCategory, productRevision bool
+	var marketFreight, marketDiscount, marketFixedFeeCNY, legacyMarketRate, legacyAutoRate, legacyProductFreight, productLogistics, legacySKUs, legacyCategory, productRevision, purchaseProductID bool
 	if err := tx.QueryRow(`SELECT
 		EXISTS(SELECT 1 FROM pragma_table_info('markets') WHERE name = 'freight_rate'),
 		EXISTS(SELECT 1 FROM pragma_table_info('markets') WHERE name = 'discount_percent'),
@@ -152,9 +152,15 @@ func initializeStore(db *sql.DB) error {
 		EXISTS(SELECT 1 FROM pragma_table_info('products') WHERE name = 'logistics'),
 		EXISTS(SELECT 1 FROM pragma_table_info('skus') WHERE name = 'variant'),
 		EXISTS(SELECT 1 FROM pragma_table_info('products') WHERE name = 'category'),
-		EXISTS(SELECT 1 FROM pragma_table_info('products') WHERE name = 'revision')`).
-		Scan(&marketFreight, &marketDiscount, &marketFixedFeeCNY, &legacyMarketRate, &legacyAutoRate, &legacyProductFreight, &productLogistics, &legacySKUs, &legacyCategory, &productRevision); err != nil {
+		EXISTS(SELECT 1 FROM pragma_table_info('products') WHERE name = 'revision'),
+		EXISTS(SELECT 1 FROM pragma_table_info('purchase_order_lines') WHERE name = 'product_id')`).
+		Scan(&marketFreight, &marketDiscount, &marketFixedFeeCNY, &legacyMarketRate, &legacyAutoRate, &legacyProductFreight, &productLogistics, &legacySKUs, &legacyCategory, &productRevision, &purchaseProductID); err != nil {
 		return err
+	}
+	if !purchaseProductID {
+		if _, err := tx.Exec(`ALTER TABLE purchase_order_lines ADD COLUMN product_id INTEGER`); err != nil {
+			return err
+		}
 	}
 	if !marketFreight {
 		if _, err := tx.Exec(`ALTER TABLE markets ADD COLUMN freight_rate REAL CHECK (freight_rate BETWEEN 0 AND 100000000)`); err != nil {

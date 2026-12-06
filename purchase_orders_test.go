@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"image"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,110 @@ import (
 	"github.com/makiuchi-d/gozxing/qrcode"
 	"github.com/xuri/excelize/v2"
 )
+
+func checkPurchaseLabelImage(t *testing.T, book *excelize.File, cell, code string) image.Image {
+	t.Helper()
+	pictures, err := book.GetPictures(purchaseLabelSheet, cell)
+	if err != nil || len(pictures) != 1 {
+		t.Fatalf("missing label image in %s: %v", cell, err)
+	}
+	label, err := png.Decode(bytes.NewReader(pictures[0].File))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bounds := label.Bounds(); bounds.Dx() != 472 || bounds.Dy() != 472 {
+		t.Fatalf("want 472 × 472 label, got %v", bounds)
+	}
+	bitmap, err := gozxing.NewBinaryBitmapFromImage(label)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := qrcode.NewQRCodeReader().DecodeWithoutHints(bitmap)
+	if err != nil || decoded.GetText() != code {
+		t.Fatalf("incorrect embedded QR: %v (%v)", decoded, err)
+	}
+	return label
+}
+
+func TestPurchaseOrderGroupsProductsInDetailsAndExcel(t *testing.T) {
+	data, err := openStore(filepath.Join(t.TempDir(), "catalog.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { data.db.Close() })
+	first := product{
+		Name:      "收纳盒",
+		Logistics: logistics{Weight: 1, Package: dimensions{10, 10, 10}, Carton: dimensions{10, 10, 10}, UnitsPerCarton: 1},
+		SKUs:      []sku{{Code: "A-S", Name: "小号"}, {Code: "A-L", Name: "大号"}},
+	}
+	longCode, longName := strings.Repeat("📦", 80), strings.Repeat("超长商品规格", 20)
+	second := product{Name: first.Name, Logistics: first.Logistics, SKUs: []sku{{Code: longCode, Name: longName}}}
+	for _, item := range []*product{&first, &second} {
+		if err := data.saveProduct(t.Context(), item, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	price := new(int64(10000))
+	id, err := data.savePurchaseOrder(t.Context(), 0, purchaseOrderInput{Date: "2026-03-01", Supplier: "供应商", Lines: []purchaseLineInput{
+		{ProductID: first.ID, SKUCode: "A-S", Quantity: 1, UnitPrice10000: price},
+		{ProductID: second.ID, SKUCode: longCode, Quantity: 2, UnitPrice10000: price},
+		{ProductID: first.ID, SKUCode: "A-L", Quantity: 3, UnitPrice10000: price},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := data.removeProduct(t.Context(), first.ID, first.Revision); err != nil {
+		t.Fatal(err)
+	}
+	checkOrder := func(wantCodes string, wantNumbers string) {
+		t.Helper()
+		tx, err := data.db.BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		order, err := readPurchaseOrder(t.Context(), tx, id)
+		if rollbackErr := tx.Rollback(); rollbackErr != nil {
+			t.Fatal(rollbackErr)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		var codes, numbers []string
+		for _, line := range order.Lines {
+			codes = append(codes, line.SKUCode)
+			numbers = append(numbers, fmt.Sprint(line.Number))
+		}
+		if strings.Join(codes, ",") != wantCodes || strings.Join(numbers, ",") != wantNumbers || order.TotalCents != 600 {
+			t.Fatalf("incorrect grouped purchase order: %+v", order)
+		}
+	}
+	checkOrder("A-S,A-L,"+longCode, "1,3,2")
+	content, err := data.purchaseLabelWorkbook(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	book, err := excelize.OpenReader(content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer book.Close()
+	rows, err := book.GetRows(purchaseLabelSheet)
+	if err != nil || len(rows) != 4 || rows[1][3] != "A-S" || rows[2][3] != "A-L" || rows[3][3] != longCode || rows[3][1] != longName {
+		t.Fatalf("incorrect grouped workbook rows: %v (%v)", rows, err)
+	}
+
+	checkPurchaseLabelImage(t, book, "F4", longCode)
+
+	// Existing databases have names only and still open after the migration.
+	if _, err := data.db.Exec(`ALTER TABLE purchase_order_lines DROP COLUMN product_id;
+		UPDATE purchase_order_lines SET product_name='另一商品' WHERE line_number=2;`); err != nil {
+		t.Fatal(err)
+	}
+	if err := initializeStore(data.db); err != nil {
+		t.Fatal(err)
+	}
+	checkOrder("A-S,A-L,"+longCode, "1,3,2")
+}
 
 func TestPurchaseOrderHistory(t *testing.T) {
 	data, err := openStore(filepath.Join(t.TempDir(), "catalog.sqlite"))
@@ -143,21 +248,47 @@ func TestPurchaseOrderHistory(t *testing.T) {
 	book := readWorkbook(order.ID)
 	checkImage(book, "C2", original)
 	checkImage(book, "C3", upload{})
-	qr, err := book.GetPictures(purchaseLabelSheet, "F2")
-	if err != nil || len(qr) != 1 {
-		t.Fatalf("missing QR image: %v", err)
+	for cell, want := range map[string]string{"F1": "标签", "F2": "", "F3": ""} {
+		value, err := book.GetCellValue(purchaseLabelSheet, cell)
+		if err != nil || value != want {
+			t.Fatalf("incorrect label text in %s: %q (%v)", cell, value, err)
+		}
 	}
-	qrImage, err := png.Decode(bytes.NewReader(qr[0].File))
-	if err != nil {
-		t.Fatal(err)
+	qrImage := checkPurchaseLabelImage(t, book, "F2", "BOX-S")
+	bounds := qrImage.Bounds()
+	qrTop, qrWidth := -1, 0
+	for y := 0; y < 72; y++ {
+		first, last := bounds.Max.X, -1
+		for x := 0; x < bounds.Max.X; x++ {
+			red, _, _, _ := qrImage.At(x, y).RGBA()
+			if red < 0x8000 {
+				first = min(first, x)
+				last = x
+			}
+		}
+		if last >= first {
+			qrTop, qrWidth = y, last-first+1
+			break
+		}
 	}
-	bitmap, err := gozxing.NewBinaryBitmapFromImage(qrImage)
-	if err != nil {
-		t.Fatal(err)
+	if qrTop < 0 || qrTop > 60 || qrWidth < 294 {
+		t.Fatalf("expected compact QR placement, got y=%d and width=%d", qrTop, qrWidth)
 	}
-	decoded, err := qrcode.NewQRCodeReader().DecodeWithoutHints(bitmap)
-	if err != nil || decoded.GetText() != "BOX-S" {
-		t.Fatalf("incorrect embedded QR: %v (%v)", decoded, err)
+	var inkBands int
+	previousInk := false
+	for y := 3 * bounds.Dy() / 4; y < bounds.Max.Y; y++ {
+		ink := false
+		for x := 0; x < bounds.Max.X; x++ {
+			red, _, _, _ := qrImage.At(x, y).RGBA()
+			ink = ink || red < 0x8000
+		}
+		if ink && !previousInk {
+			inkBands++
+		}
+		previousInk = ink
+	}
+	if inkBands != 2 {
+		t.Fatalf("want separate code and name rendered into PNG, got %d bands", inkBands)
 	}
 
 	// A legacy order still has its original text rows but has no image snapshot records.
@@ -167,6 +298,7 @@ func TestPurchaseOrderHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := data.db.Exec(`INSERT INTO purchase_order_lines
+		(order_id, line_number, product_name, sku_code, sku_name, quantity, unit_price_10000)
 		SELECT ?, line_number, product_name, sku_code, sku_name, quantity, unit_price_10000
 		FROM purchase_order_lines WHERE order_id=?`, legacyID, order.ID); err != nil {
 		t.Fatal(err)
