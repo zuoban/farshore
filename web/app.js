@@ -812,6 +812,8 @@ async function openPurchaseEditor(key) {
   const sequence = purchaseState.editorRequest;
   const status = byId("purchase-load-status");
   const isNew = key === "new";
+  const exportLabels = byId("export-purchase-labels");
+  exportLabels.hidden = true;
   purchaseForm.hidden = true;
   purchaseForm.reset();
   purchaseLines.replaceChildren();
@@ -824,6 +826,10 @@ async function openPurchaseEditor(key) {
     const item = isNew ? null : await request(`${purchaseListPath}/${key}`);
     if (sequence !== purchaseState.editorRequest) return;
     purchaseState.order = item;
+    if (item?.lines.length) {
+      exportLabels.href = `/api${purchaseListPath}/${key}/labels.xlsx`;
+      exportLabels.hidden = false;
+    }
     purchaseForm.elements.date.value = item?.date || localPurchaseDate();
     fillForm(purchaseForm, item || {}, ["supplier", "notes"]);
     for (const line of item?.lines || []) appendPurchaseLine(line);

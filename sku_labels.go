@@ -30,14 +30,22 @@ func skuLabelQR(ctx *gin.Context) {
 			return
 		}
 	}
+	content, err := encodeSKUQR(code, size)
+	if err != nil {
+		storageError(ctx, err)
+		return
+	}
+	ctx.Data(http.StatusOK, "image/png", content)
+}
+
+func encodeSKUQR(code string, size int) ([]byte, error) {
 	matrix, err := qrcode.NewQRCodeWriter().Encode(code, gozxing.BarcodeFormat_QR_CODE, size, size, map[gozxing.EncodeHintType]any{
 		gozxing.EncodeHintType_CHARACTER_SET:    "UTF-8",
 		gozxing.EncodeHintType_ERROR_CORRECTION: "M",
 		gozxing.EncodeHintType_MARGIN:           4,
 	})
 	if err != nil {
-		storageError(ctx, err)
-		return
+		return nil, err
 	}
 	img := image.NewPaletted(image.Rect(0, 0, matrix.GetWidth(), matrix.GetHeight()), color.Palette{color.White, color.Black})
 	for y := range matrix.GetHeight() {
@@ -49,8 +57,7 @@ func skuLabelQR(ctx *gin.Context) {
 	}
 	var content bytes.Buffer
 	if err := png.Encode(&content, img); err != nil {
-		storageError(ctx, err)
-		return
+		return nil, err
 	}
-	ctx.Data(http.StatusOK, "image/png", content.Bytes())
+	return content.Bytes(), nil
 }

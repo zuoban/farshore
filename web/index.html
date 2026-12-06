@@ -249,7 +249,10 @@
       <section id="purchase-editor" class="view" aria-labelledby="purchase-editor-title" hidden>
         <header class="page-header">
           <div><h1 id="purchase-editor-title" tabindex="-1">新建采购单</h1></div>
-          <a class="button secondary" href="#purchase-orders">返回采购单</a>
+          <div class="purchase-label-actions">
+            <a id="export-purchase-labels" class="button primary" download hidden><svg class="icon" aria-hidden="true"><use href="#icon-tag"/></svg>导出条码（Excel）</a>
+            <a class="button secondary" href="#purchase-orders">返回采购单</a>
+          </div>
         </header>
         <p id="purchase-load-status" class="quote-status" role="status" hidden></p>
         <form id="purchase-form" hidden>

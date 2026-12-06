@@ -446,6 +446,8 @@ dialog::backdrop { background: rgb(26 29 24 / 42%); }
   .sku-label-page { grid-template-columns: minmax(0, 1fr); }
 }
 
+.purchase-label-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
 @page sku-label-sheet { size: A4 portrait; margin: 10mm; }
 
 @media print {

@@ -56,6 +56,7 @@ func newRouter(data *store, gate *access, rates *exchangeRates, mcpToken string,
 	private.GET("/purchase-orders", data.listPurchaseOrders)
 	private.POST("/purchase-orders", data.writePurchaseOrder)
 	private.GET("/purchase-orders/:id", data.getPurchaseOrder)
+	private.GET("/purchase-orders/:id/labels.xlsx", data.exportPurchaseLabels)
 	private.PUT("/purchase-orders/:id", data.writePurchaseOrder)
 	private.GET("/categories", data.listCategories)
 	private.POST("/categories", data.writeCategory)
@@ -249,6 +250,10 @@ func readUpload(header *multipart.FileHeader) (upload, error) {
 		return upload{}, errors.New("无法读取图片或图片超过 5 MB")
 	}
 	config, format, err := image.DecodeConfig(bytes.NewReader(content))
+	if format == "webp" {
+		// Use the full WebP container validation for both still and animated uploads.
+		err = image.ErrFormat
+	}
 	if err == image.ErrFormat {
 		if width, height := webPDimensions(content); width > 0 && height > 0 {
 			config.Width, config.Height, format, err = width, height, "webp", nil

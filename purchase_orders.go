@@ -31,6 +31,15 @@ CREATE TABLE IF NOT EXISTS purchase_order_lines (
 	quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 1000000),
 	unit_price_10000 INTEGER NOT NULL CHECK (unit_price_10000 BETWEEN 0 AND 1000000000000),
 	PRIMARY KEY (order_id, line_number)
+);
+CREATE TABLE IF NOT EXISTS purchase_line_images (
+	order_id INTEGER NOT NULL,
+	line_number INTEGER NOT NULL,
+	media_type TEXT,
+	content BLOB,
+	PRIMARY KEY (order_id, line_number),
+	FOREIGN KEY (order_id, line_number) REFERENCES purchase_order_lines(order_id, line_number)
+		ON UPDATE CASCADE ON DELETE CASCADE
 );`
 
 const (
@@ -194,6 +203,21 @@ func (data *store) getPurchaseOrder(ctx *gin.Context) {
 	ctx.JSON(http.StatusOK, item)
 }
 
+func readPurchaseLineImage(ctx context.Context, tx *sql.Tx, id int64, line int) (upload, error) {
+	var file upload
+	// Only lines saved before image snapshots were introduced can use a catalog image.
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(snapshot.media_type, current.media_type, ''),
+		COALESCE(snapshot.content, current.content)
+		FROM purchase_order_lines line
+		LEFT JOIN purchase_line_images snapshot ON snapshot.order_id=line.order_id AND snapshot.line_number=line.line_number
+		LEFT JOIN images current ON snapshot.order_id IS NULL AND current.id=(
+			SELECT CASE WHEN COUNT(*)=1 THEN MAX(s.image_id) END FROM skus s JOIN products p ON p.id=s.product_id
+			WHERE p.name=line.product_name AND s.code=line.sku_code AND s.name=line.sku_name
+		)
+		WHERE line.order_id=? AND line.line_number=?`, id, line).Scan(&file.mediaType, &file.content)
+	return file, err
+}
+
 func readPurchaseOrder(ctx context.Context, tx *sql.Tx, id int64) (purchaseOrder, error) {
 	var item purchaseOrder
 	item.ID = id
@@ -291,14 +315,33 @@ func (data *store) savePurchaseOrder(ctx context.Context, id int64, input purcha
 		return 0, err
 	}
 	if len(previous) > 0 {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM purchase_order_lines WHERE order_id=?`, id); err != nil {
+		// Temporarily move old rows aside so edits and reordering preserve their image snapshots.
+		if _, err := tx.ExecContext(ctx, `UPDATE purchase_order_lines SET line_number=-line_number WHERE order_id=?`, id); err != nil {
 			return 0, err
 		}
 	}
 	for index, line := range lines {
+		entry := input.Lines[index]
+		if entry.Number != 0 {
+			if _, err := tx.ExecContext(ctx, `UPDATE purchase_order_lines SET line_number=?, quantity=?, unit_price_10000=?
+				WHERE order_id=? AND line_number=?`, index+1, line.Quantity, line.UnitPrice10000, id, -entry.Number); err != nil {
+				return 0, err
+			}
+			continue
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO purchase_order_lines
 			(order_id, line_number, product_name, sku_code, sku_name, quantity, unit_price_10000) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			id, index+1, line.ProductName, line.SKUCode, line.SKUName, line.Quantity, line.UnitPrice10000); err != nil {
+			return 0, err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO purchase_line_images(order_id, line_number, media_type, content)
+			SELECT ?, ?, i.media_type, i.content FROM skus s LEFT JOIN images i ON i.id=s.image_id
+			WHERE s.product_id=? AND s.code=?`, id, index+1, entry.ProductID, entry.SKUCode); err != nil {
+			return 0, err
+		}
+	}
+	if len(previous) > 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM purchase_order_lines WHERE order_id=? AND line_number<0`, id); err != nil {
 			return 0, err
 		}
 	}

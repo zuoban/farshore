@@ -104,6 +104,34 @@ func webPBitstreamDimensions(kind string, chunk []byte) (width, height int) {
 	return 0, 0
 }
 
+// webPFirstFrame wraps the first animation frame as a still WebP for the image decoder.
+func webPFirstFrame(content []byte) []byte {
+	if len(content) < 12 || string(content[:4]) != "RIFF" || string(content[8:12]) != "WEBP" {
+		return content
+	}
+	kind, extended, remaining := nextWebPChunk(content[12:])
+	if kind != "VP8X" || len(extended) != 10 || extended[0]&0x02 == 0 {
+		return content
+	}
+	for len(remaining) > 0 {
+		kind, frame, rest := nextWebPChunk(remaining)
+		if kind == "ANMF" && len(frame) > 16 {
+			still := make([]byte, 30, 30+len(frame)-16)
+			copy(still, "RIFF\x00\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00")
+			first, _, _ := nextWebPChunk(frame[16:])
+			if first == "ALPH" {
+				still[20] = 0x10
+			}
+			copy(still[24:30], frame[6:12])
+			still = append(still, frame[16:]...)
+			binary.LittleEndian.PutUint32(still[4:8], uint32(len(still)-8))
+			return still
+		}
+		remaining = rest
+	}
+	return content
+}
+
 func webPUint24(content []byte) int {
 	return int(content[0]) | int(content[1])<<8 | int(content[2])<<16
 }

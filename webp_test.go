@@ -34,6 +34,11 @@ func TestWebPDimensions(t *testing.T) {
 			if width != sample.size || height != sample.size {
 				t.Fatalf("got %d × %d, want %d × %d", width, height, sample.size, sample.size)
 			}
+			if sample.size > 0 {
+				if _, _, _, err := purchasePhotoThumbnail(upload{mediaType: "image/webp", content: content}); err != nil {
+					t.Fatalf("could not thumbnail %s WebP: %v", sample.name, err)
+				}
+			}
 		})
 	}
 }
