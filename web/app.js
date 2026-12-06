@@ -35,7 +35,14 @@ const productsPerPage = 50;
 const quoteRateSources = {
   fixed: "固定汇率", manual: "手填汇率", manual_fallback: "手填备用", coinbase: "Coinbase", unavailable: "缺少汇率",
 };
-const views = new Set(["products", "product-editor", "categories", "pricing", "order-profit", "purchase-orders", "purchase-editor", "markets", "rates", "mcp"]);
+const views = new Set(["products", "product-editor", "sku-labels", "categories", "pricing", "order-profit", "purchase-orders", "purchase-editor", "markets", "rates", "mcp"]);
+const skuLabelSelection = byId("sku-label-selection");
+const skuLabelOutput = byId("sku-label-output");
+const printSKULabels = byId("print-sku-labels");
+const skuLabelsPerPage = 8;
+const skuLabelGraphemes = typeof Intl.Segmenter === "function" ? new Intl.Segmenter("zh-CN", { granularity: "grapheme" }) : null;
+let skuLabelProduct;
+let skuLabelRequest = 0;
 const purchaseForm = byId("purchase-form");
 const purchaseLines = byId("purchase-lines");
 const purchaseFilters = byId("purchase-filters");
@@ -148,6 +155,7 @@ async function showLogin() {
   dialogOpenRequest++;
   workspace.hidden = true;
   closeProductEditor();
+  clearSKULabels();
   await Promise.all(dialogs.map((dialog) => closeDialog(dialog)));
   state.quoteRequest++;
   state.rateRequest++;
@@ -206,15 +214,18 @@ function navigate(focusHeading = false) {
   const hash = location.hash.slice(1);
   const productRoute = hash.match(/^products\/(?:new(\?from=pricing)?|([1-9]\d*)\/edit)$/);
   const purchaseRoute = hash.match(/^purchase-orders\/(new|[1-9]\d*)$/);
+  const labelRoute = hash.match(/^products\/([1-9]\d*)\/labels$/);
   closeProductEditor();
+  clearSKULabels();
   purchaseState.editorRequest++;
-  const routedView = productRoute ? "product-editor" : purchaseRoute ? "purchase-editor" : null;
-  state.view = routedView || (views.has(hash) && !hash.endsWith("-editor") ? hash : "products");
+  const routedView = productRoute ? "product-editor" : purchaseRoute ? "purchase-editor" : labelRoute ? "sku-labels" : null;
+  state.view = routedView || (views.has(hash) && !hash.endsWith("-editor") && hash !== "sku-labels" ? hash : "products");
   notice();
   if (productRoute) openProductEditor(hash, Number(productRoute[2]) || 0, Boolean(productRoute[1]));
   if (purchaseRoute) openPurchaseEditor(purchaseRoute[1]);
+  if (labelRoute) openSKULabels(labelRoute[1]);
   for (const view of views) byId(view).hidden = view !== state.view;
-  const navView = productRoute ? "products" : purchaseRoute ? "purchase-orders" : state.view;
+  const navView = productRoute || labelRoute ? "products" : purchaseRoute ? "purchase-orders" : state.view;
   for (const link of document.querySelectorAll("[data-view]")) {
     if (link.dataset.view === navView) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -946,8 +957,181 @@ async function savePurchase(event) {
   }
 }
 
+function clearSKULabelImages() {
+  for (const link of skuLabelOutput.querySelectorAll("a[download]")) URL.revokeObjectURL(link.href);
+  skuLabelOutput.replaceChildren();
+  skuLabelOutput.removeAttribute("data-ready");
+  printSKULabels.disabled = true;
+}
+
+function clearSKULabels() {
+  skuLabelRequest++;
+  skuLabelProduct = undefined;
+  skuLabelSelection.replaceChildren();
+  clearSKULabelImages();
+  byId("sku-label-controls").hidden = true;
+  message(byId("sku-label-product"));
+  message(byId("sku-label-status"));
+}
+
+async function openSKULabels(id) {
+  const sequence = skuLabelRequest;
+  byId("sku-label-back").href = `#products/${id}/edit`;
+  const status = byId("sku-label-status");
+  status.classList.remove("error");
+  message(status, "正在读取商品 SKU…");
+  try {
+    await productMutation;
+    if (sequence !== skuLabelRequest) return;
+    const item = await request(`/products/${id}`);
+    if (sequence !== skuLabelRequest) return;
+    message(byId("sku-label-product"), item.name);
+    if (!item.skus.length) {
+      message(status, "该商品还没有可打印的 SKU。");
+      return;
+    }
+    skuLabelProduct = item;
+    skuLabelSelection.replaceChildren(new Option(`全部 SKU（${item.skus.length}）`, ""), ...item.skus.map((sku) =>
+      new Option(sku.code === sku.name ? sku.code : `${sku.code} · ${sku.name}`, sku.code)));
+    byId("sku-label-controls").hidden = false;
+    renderSKULabels();
+  } catch (error) {
+    if (sequence !== skuLabelRequest) return;
+    status.classList.add("error");
+    message(status, error.message);
+  }
+}
+
+function wrapSKULabelText(context, value, maxWidth) {
+  const text = value.replace(/[\r\n\t]+/g, " ");
+  const characters = skuLabelGraphemes ? Array.from(skuLabelGraphemes.segment(text), ({ segment }) => segment) : Array.from(text);
+  const lines = [];
+  let line = "";
+  for (const character of characters) {
+    if (line && context.measureText(line + character).width > maxWidth) {
+      lines.push(line);
+      line = "";
+    }
+    line += character;
+  }
+  lines.push(line);
+  return lines;
+}
+
+function measureSKULabelText(context, value, font, maxWidth) {
+  context.font = font;
+  return wrapSKULabelText(context, value, maxWidth).map((text) => {
+    const metrics = context.measureText(text);
+    return {
+      text, font,
+      ascent: Math.ceil(Math.max(0, metrics.actualBoundingBoxAscent)),
+      descent: Math.ceil(Math.max(0, metrics.actualBoundingBoxDescent)),
+    };
+  });
+}
+
+function fitSKULabel(context, sku, fontFamily) {
+  const maxWidth = context.canvas.width - 24;
+  const availableHeight = context.canvas.height - 12;
+  const lineGap = 4;
+  for (let fontSize = 26; fontSize >= 12; fontSize -= 2) {
+    const lines = [
+      ...measureSKULabelText(context, sku.code, `600 ${fontSize}px ${fontFamily}`, maxWidth),
+      ...measureSKULabelText(context, sku.name, `400 ${Math.max(12, fontSize - 4)}px ${fontFamily}`, maxWidth),
+    ];
+    const textHeight = lines.reduce((height, line) => height + line.ascent + line.descent + lineGap, 0) - lineGap;
+    if (availableHeight - textHeight >= 256) {
+      const qrSize = Math.min(420, availableHeight - textHeight);
+      const qrTop = Math.floor((context.canvas.height - qrSize - textHeight) / 2);
+      return { lines, lineGap, qrSize, qrTop };
+    }
+  }
+  throw new Error("标签文字无法排版");
+}
+
+async function createSKULabelPNG(sku, fontFamily) {
+  const canvas = node("canvas");
+  canvas.width = 472;
+  canvas.height = 472;
+  const context = canvas.getContext("2d");
+  context.textAlign = "center";
+  context.direction = "ltr";
+  const { lines, lineGap, qrSize, qrTop } = fitSKULabel(context, sku, fontFamily);
+  const qr = new Image();
+  qr.src = `/api/sku-label-qr?${new URLSearchParams({ code: sku.code, size: qrSize })}`;
+  await qr.decode();
+
+  context.fillStyle = "#fff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(qr, Math.floor((canvas.width - qrSize) / 2), qrTop);
+  context.fillStyle = "#000";
+  let top = qrTop + qrSize;
+  for (const line of lines) {
+    context.font = line.font;
+    context.fillText(line.text, canvas.width / 2, top + line.ascent);
+    top += line.ascent + line.descent + lineGap;
+  }
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error("无法生成标签图片"));
+    }, "image/png");
+  });
+}
+
+async function renderSKULabels() {
+  if (!skuLabelProduct) return;
+  const sequence = ++skuLabelRequest;
+  const selected = skuLabelSelection.value;
+  const skus = selected ? skuLabelProduct.skus.filter((sku) => sku.code === selected) : skuLabelProduct.skus;
+  const status = byId("sku-label-status");
+  const fontFamily = getComputedStyle(skuLabelOutput).fontFamily;
+  clearSKULabelImages();
+  status.classList.remove("error");
+  message(status, "正在生成标签图片…");
+  try {
+    for (let index = 0; index < skus.length; index += skuLabelsPerPage) {
+      const batch = skus.slice(index, index + skuLabelsPerPage);
+      const blobs = await Promise.all(batch.map((sku) => createSKULabelPNG(sku, fontFamily)));
+      if (sequence !== skuLabelRequest) return;
+      const page = node("div", undefined, "sku-label-page");
+      for (const [position, sku] of batch.entries()) {
+        const source = URL.createObjectURL(blobs[position]);
+        const image = node("img");
+        image.alt = `SKU ${sku.code} · ${sku.name}`;
+        image.src = source;
+        const download = node("a", "下载 PNG", "button secondary sku-label-screen");
+        const filename = Array.from(sku.code.replace(/[<>:"/\\|?*\p{Cc}]/gu, "_")).slice(0, 48).join("");
+        download.href = source;
+        download.download = `SKU-${filename}.png`;
+        download.setAttribute("aria-label", `下载 SKU ${sku.code} 标签 PNG`);
+        const card = node("div", undefined, "sku-label-card");
+        card.append(image, download);
+        page.append(card);
+      }
+      skuLabelOutput.append(page);
+    }
+    await Promise.all(Array.from(skuLabelOutput.querySelectorAll("img"), (image) => image.decode()));
+    if (sequence !== skuLabelRequest) return;
+    skuLabelOutput.setAttribute("data-ready", "");
+    printSKULabels.disabled = false;
+    message(status);
+  } catch {
+    if (sequence !== skuLabelRequest) return;
+    clearSKULabelImages();
+    status.classList.add("error");
+    message(status, "标签图片生成失败，请重新打开标签预览。");
+  }
+}
+
+skuLabelSelection.addEventListener("change", renderSKULabels);
+printSKULabels.addEventListener("click", () => window.print());
+
 function prepareProduct(item, draft) {
   cancelSKUDrag();
+  const labels = byId("open-sku-labels");
+  labels.hidden = !item?.skus.length;
+  if (item) labels.href = `#products/${item.id}/labels`;
   productForm.reset();
   clearImages();
   for (const block of [...skuTable.tBodies]) block.remove();

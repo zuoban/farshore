@@ -51,6 +51,7 @@ func newRouter(data *store, gate *access, rates *exchangeRates, mcpToken string,
 	private.POST("/products/:id/copy", data.copyProduct)
 	private.GET("/products/:id/quotes", data.productQuotes)
 	private.GET("/products/:id/quotes.csv", data.exportProductQuotes)
+	private.GET("/sku-label-qr", skuLabelQR)
 	private.POST("/order-profit", data.calculateOrderProfit)
 	private.GET("/purchase-orders", data.listPurchaseOrders)
 	private.POST("/purchase-orders", data.writePurchaseOrder)

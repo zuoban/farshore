@@ -379,6 +379,26 @@
           </section>
         </div>
       </section>
+      <section id="sku-labels" class="view" aria-labelledby="sku-labels-title" hidden>
+        <header class="page-header sku-label-screen">
+          <div>
+            <a id="sku-label-back" class="button text-button product-back" href="#products"><svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg>返回商品</a>
+            <h1 id="sku-labels-title" tabindex="-1">SKU 标签</h1>
+            <p id="sku-label-product" hidden></p>
+          </div>
+          <button id="print-sku-labels" class="button primary" type="button" disabled>打印标签</button>
+        </header>
+        <div id="sku-label-controls" class="surface sku-label-controls sku-label-screen" hidden>
+          <label>标签范围<span class="select-control">
+            <select id="sku-label-selection" aria-describedby="sku-label-format"></select>
+            <svg class="icon" aria-hidden="true"><use href="#icon-chevron-down"/></svg>
+          </span></label>
+          <p id="sku-label-format" class="muted">PNG 472 × 472 px · A4 每页最多 8 张</p>
+        </div>
+        <p id="sku-label-status" class="quote-status sku-label-screen" role="status" hidden></p>
+        <div id="sku-label-output"></div>
+      </section>
+
       <section id="product-editor" class="view" aria-labelledby="product-editor-title" hidden>
         <header class="product-editor-header">
           <a id="product-back" class="button text-button product-back" href="#products"><svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg><span>返回商品档案</span></a>
@@ -427,7 +447,10 @@
             </section>
             <section id="product-skus" class="surface product-form-section" aria-labelledby="product-skus-title" tabindex="-1">
               <header class="product-section-header">
-                <h2 id="product-skus-title">SKU 信息</h2>
+                <div class="sku-section-title">
+                  <h2 id="product-skus-title">SKU 信息</h2>
+                  <a id="open-sku-labels" class="button secondary" hidden><svg class="icon" aria-hidden="true"><use href="#icon-tag"/></svg>生成标签</a>
+                </div>
                 <p id="sku-sort-help" class="field-help" hidden>拖动手柄调整顺序，也可聚焦手柄后按 ↑ 或 ↓。</p>
               </header>
               <span id="sku-sort-status" role="status"></span>
