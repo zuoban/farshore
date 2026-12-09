@@ -178,6 +178,8 @@ func TestPurchaseOrderHistory(t *testing.T) {
 		{ProductID: item.ID, SKUCode: "BOX-S", Quantity: 2, UnitPrice10000: new(int64(10025))},
 		{ProductID: item.ID, SKUCode: "BOX-L", Quantity: 3, UnitPrice10000: new(int64(20000))},
 	}}
+	input.Lines[1].SKUCode = "BOX-S"
+	send(http.MethodPost, path, input, http.StatusBadRequest)
 	input.Lines[1].SKUCode = "MISSING"
 	send(http.MethodPost, path, input, http.StatusBadRequest)
 	response = send(http.MethodGet, path, nil, http.StatusOK)
@@ -304,6 +306,19 @@ func TestPurchaseOrderHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkImage(readWorkbook(legacyID), "C2", original)
+
+	// A new row cannot duplicate a retained row, even when submitted first or
+	// when the retained snapshot predates product IDs.
+	duplicateEdit := purchaseOrderInput{
+		Date: input.Date, Supplier: input.Supplier, Revision: order.Revision,
+		Lines: []purchaseLineInput{input.Lines[0], {Number: 1, Quantity: 1, UnitPrice10000: new(int64(0))}},
+	}
+	for _, id := range []int64{order.ID, legacyID} {
+		rejected := send(http.MethodPut, fmt.Sprintf("%s/%d", path, id), duplicateEdit, http.StatusBadRequest)
+		if !strings.Contains(rejected.Body.String(), "BOX-S") {
+			t.Fatalf("expected the duplicate SKU in the validation error: %s", rejected.Body)
+		}
+	}
 
 	replacement := sampleImage("replacement SKU image")
 	if err := data.saveProduct(t.Context(), &item, nil, map[int]upload{0: replacement, 1: replacement}); err != nil {

@@ -250,6 +250,19 @@ td .button { min-height: 32px; padding: 4px 8px; }
 #purchase-rows td { overflow-wrap: anywhere; }
 #purchase-fields { display: grid; min-width: 0; gap: 16px; border: 0; padding: 0; margin: 0; }
 #purchase-form-status { margin-top: 12px; }
+.purchase-picker-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 12px 24px; border-bottom: 1px solid var(--line); }
+.purchase-picker-tools .search { flex: 1 1 220px; }
+.purchase-check { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.purchase-check input { flex: 0 0 16px; width: 16px; height: 16px; min-height: 0; padding: 0; margin: 0; accent-color: var(--accent); }
+.purchase-picker-body fieldset + fieldset { margin-top: 16px; }
+.purchase-picker-body legend { width: 100%; margin-bottom: 4px; padding-bottom: 6px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.purchase-picker-body .purchase-check { padding: 4px 8px; border-radius: var(--radius); font-size: 14px; font-weight: 400; overflow-wrap: anywhere; }
+.purchase-picker-body .purchase-check:hover { background: var(--raised); }
+.purchase-picker-body .purchase-check:has(:checked) { background: var(--accent-soft); }
+.purchase-picker-body .purchase-check:has(:disabled) { color: var(--muted); cursor: default; }
+.purchase-check small { margin-inline-start: auto; white-space: nowrap; }
+#purchase-sku-count { color: var(--text); font-size: 13px; }
+#purchase-sku-count.error { color: var(--danger); }
 .purchase-product-title {
   padding: 8px 24px;
   border-top: 1px solid var(--line);
@@ -715,7 +728,7 @@ body:has(.sku-dragging), #sku-table:has(.sku-dragging) .sku-sort-handle { cursor
   .profit-line button { grid-row: auto; justify-self: end; }
   .login-card { padding: 24px; }
   dialog { width: calc(100% - 16px); }
-  .dialog-header, .dialog-footer, .dialog-body { padding-inline: 12px; }
+  .dialog-header, .dialog-footer, .dialog-body, .purchase-picker-tools { padding-inline: 12px; }
   .dialog-error { margin-inline: 12px; }
   .product-editor-header h1 { font-size: 28px; }
   .section-nav { gap: 0; }

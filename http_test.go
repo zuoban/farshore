@@ -280,7 +280,7 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	var summaries []productListItem
 	if err := json.Unmarshal(summary.Body.Bytes(), &summaries); err != nil || len(summaries) != 1 ||
 		summaries[0].CoverID != item.Images[0] || len(summaries[0].SKUs) != 2 || summaries[0].SKUs[1].Code != item.SKUs[1].Code ||
-		strings.Contains(summary.Body.String(), `"logistics"`) {
+		summaries[0].SKUs[0].Cost != item.SKUs[0].Cost || summaries[0].SKUs[1].Cost != item.SKUs[1].Cost || strings.Contains(summary.Body.String(), `"logistics"`) {
 		t.Fatalf("expected a lightweight product summary: %s, %v", summary.Body, err)
 	}
 	send("POST", "/api/products/9999/copy", "", nil, cookie, 404)

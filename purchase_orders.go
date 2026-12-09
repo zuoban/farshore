@@ -316,6 +316,41 @@ func (data *store) writePurchaseOrder(ctx *gin.Context) {
 	}
 }
 
+func validateNewPurchaseSKUs(lines []purchaseLine) error {
+	type skuKey struct {
+		id         int64
+		name, code string
+	}
+	occupied := make(map[skuKey]int, len(lines))
+	// Reserve retained snapshots first, regardless of submission order. Historical
+	// duplicates are not new additions and must not prevent unrelated edits.
+	for i, line := range lines {
+		if line.Number == 0 {
+			continue
+		}
+		key := skuKey{id: line.ProductID, code: line.SKUCode}
+		if key.id == 0 {
+			key.name = line.ProductName
+		}
+		occupied[key] = i + 1
+	}
+	for i, line := range lines {
+		if line.Number != 0 {
+			continue
+		}
+		key := skuKey{id: line.ProductID, code: line.SKUCode}
+		other := occupied[key]
+		if other == 0 {
+			other = occupied[skuKey{name: line.ProductName, code: line.SKUCode}]
+		}
+		if other != 0 {
+			return fmt.Errorf("%w：第 %d 行的 SKU「%s」与第 %d 行重复，请修改已有明细的数量", errPurchaseLine, i+1, line.SKUCode, other)
+		}
+		occupied[key] = i + 1
+	}
+	return nil
+}
+
 func (data *store) savePurchaseOrder(ctx context.Context, id int64, input purchaseOrderInput) (int64, error) {
 	tx, err := data.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -346,6 +381,9 @@ func (data *store) savePurchaseOrder(ctx context.Context, id int64, input purcha
 			return 0, err
 		}
 		lines = append(lines, line)
+	}
+	if err := validateNewPurchaseSKUs(lines); err != nil {
+		return 0, err
 	}
 
 	if id == 0 {

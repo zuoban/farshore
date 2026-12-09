@@ -351,8 +351,9 @@ func (data *store) products(ctx context.Context, id int64) ([]product, error) {
 }
 
 type skuListItem struct {
-	Code string `json:"code"`
-	Name string `json:"name"`
+	Code string  `json:"code"`
+	Name string  `json:"name"`
+	Cost float64 `json:"cost"`
 }
 
 type productListItem struct {
@@ -368,7 +369,7 @@ type productListItem struct {
 func (data *store) productList(ctx context.Context) ([]productListItem, error) {
 	rows, err := data.db.QueryContext(ctx, `SELECT p.id, p.name, COALESCE(p.category_id, 0), COALESCE(c.name, ''), p.updated_at,
 		COALESCE((SELECT id FROM images WHERE product_id=p.id AND position >= 0), 0),
-		(SELECT json_group_array(json_object('code', code, 'name', name) ORDER BY position) FROM skus WHERE product_id=p.id)
+		(SELECT json_group_array(json_object('code', code, 'name', name, 'cost', cost) ORDER BY position) FROM skus WHERE product_id=p.id)
 		FROM products p LEFT JOIN categories c ON c.id=p.category_id ORDER BY p.updated_at DESC, p.id DESC`)
 	if err != nil {
 		return nil, err

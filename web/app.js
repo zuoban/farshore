@@ -50,7 +50,8 @@ const purchaseListPath = "/purchase-orders";
 const purchasesPerPage = 50;
 const maxPurchaseLines = 100;
 const purchaseState = { listRequest: 0, editorRequest: 0, offset: 0, filters: "", savedID: 0, order: null };
-const purchaseCostRequests = new WeakMap();
+const purchaseSkuDialog = byId("purchase-sku-dialog");
+const purchaseSkuOptions = byId("purchase-sku-options");
 const mcpState = { source: "", token: "", busy: false, failed: false, sequence: 0 };
 const state = {
   products: [], categories: [], markets: [], rates: [], view: "products",
@@ -217,6 +218,7 @@ function navigate(focusHeading = false) {
   const labelRoute = hash.match(/^products\/([1-9]\d*)\/labels$/);
   closeProductEditor();
   clearSKULabels();
+  purchaseSkuDialog.close();
   purchaseState.editorRequest++;
   const routedView = productRoute ? "product-editor" : purchaseRoute ? "purchase-editor" : labelRoute ? "sku-labels" : null;
   state.view = routedView || (views.has(hash) && !hash.endsWith("-editor") && hash !== "sku-labels" ? hash : "products");
@@ -639,12 +641,15 @@ function renderLineSKUs(line, selectSingle = false) {
   if (selectSingle && item?.skus.length === 1) select.value = item.skus[0].code;
 }
 
-function renderLineCatalog(line) {
-  replaceSelectOptions(line.querySelector('[name="productId"]'), [
+function renderLineCatalog(line, productId, skuCode) {
+  const product = line.querySelector('[name="productId"]');
+  replaceSelectOptions(product, [
     new Option("选择商品", ""),
     ...state.products.filter((item) => item.skus.length).map((item) => new Option(item.name, item.id)),
   ]);
+  if (productId !== undefined) product.value = productId;
   renderLineSKUs(line);
+  if (skuCode !== undefined) line.querySelector('[name="skuCode"]').value = skuCode;
 }
 
 function updateProfitLineControls() {
@@ -739,6 +744,7 @@ function resetPurchases() {
   Object.assign(purchaseState, { offset: 0, filters: "", savedID: 0, order: null });
   purchaseFilters.reset();
   purchaseForm.reset();
+  purchaseSkuDialog.close();
   purchaseForm.hidden = true;
   purchaseLines.replaceChildren();
   byId("purchase-rows").replaceChildren();
@@ -832,8 +838,8 @@ async function openPurchaseEditor(key) {
     }
     purchaseForm.elements.date.value = item?.date || localPurchaseDate();
     fillForm(purchaseForm, item || {}, ["supplier", "notes"]);
-    for (const line of item?.lines || []) appendPurchaseLine(line);
-    updatePurchaseCatalog();
+    for (const line of item?.lines || []) purchaseLines.append(createPurchaseLine(line));
+    updatePurchaseLineControls();
     purchaseForm.hidden = false;
     purchaseStatus(status, purchaseState.savedID === item?.id ? "采购单已保存" : "");
     purchaseState.savedID = 0;
@@ -842,12 +848,13 @@ async function openPurchaseEditor(key) {
   }
 }
 
-function appendPurchaseLine(entry) {
+function createPurchaseLine(entry) {
   const line = byId("purchase-line-template").content.firstElementChild.cloneNode(true);
-  if (entry) {
+  if (entry.number) {
     line.dataset.number = entry.number;
     line.dataset.productId = entry.productId || "";
     line.dataset.productName = entry.productName;
+    line.dataset.skuCode = entry.skuCode;
     line.querySelector(".purchase-catalog").remove();
     line.querySelector(".purchase-snapshot").hidden = false;
     line.querySelector("[data-purchase-product]").textContent = entry.productName;
@@ -856,14 +863,47 @@ function appendPurchaseLine(entry) {
     line.querySelector('[name="unitPrice"]').value = entry.unitPrice10000 / 10000;
   } else {
     line.querySelector(".purchase-snapshot").remove();
-    renderLineCatalog(line);
+    renderLineCatalog(line, entry.productId, entry.skuCode);
+    prefillPurchasePrice(line);
   }
-  purchaseLines.append(line);
   return line;
 }
 
 function purchaseLineRows() {
   return Array.from(purchaseLines.querySelectorAll(".purchase-line"));
+}
+
+function purchaseSkuMatcher(rows) {
+  const used = new Map();
+  for (const row of rows) {
+    // Product IDs are numbers; only historical snapshots without an ID use the product name.
+    const product = row.dataset.number
+      ? Number(row.dataset.productId) || row.dataset.productName
+      : Number(row.querySelector('[name="productId"]').value);
+    const code = row.dataset.skuCode ?? row.querySelector('[name="skuCode"]').value;
+    if (!code) continue;
+    if (!used.has(product)) used.set(product, new Set());
+    used.get(product).add(code);
+  }
+  return (id, name, code) => used.get(Number(id))?.has(code) || used.get(name)?.has(code) || false;
+}
+
+function updatePurchaseSkuChoices(rows) {
+  const catalogs = purchaseLines.querySelectorAll(".purchase-catalog");
+  if (!catalogs.length) return;
+  const inOrder = purchaseSkuMatcher(rows);
+  const fullProducts = new Set();
+  for (const product of state.products) {
+    if (product.skus.every((sku) => inOrder(product.id, product.name, sku.code))) fullProducts.add(String(product.id));
+  }
+  for (const catalog of catalogs) {
+    const product = catalog.querySelector('[name="productId"]');
+    for (const option of product.options) option.disabled = !option.selected && fullProducts.has(option.value);
+    const name = product.selectedOptions[0].textContent;
+    for (const option of catalog.querySelector('[name="skuCode"]').options) {
+      option.disabled = !option.selected && inOrder(product.value, name, option.value);
+    }
+  }
 }
 
 function groupPurchaseLineRows(rows) {
@@ -907,11 +947,11 @@ function groupPurchaseLineRows(rows) {
 
 function updatePurchaseCatalog() {
   const rows = purchaseLineRows();
-  if (!rows.length && state.products.some((item) => item.skus.length)) rows.push(appendPurchaseLine());
   for (const line of rows) {
     if (!line.dataset.number) renderLineCatalog(line);
   }
   updatePurchaseLineControls();
+  if (purchaseSkuDialog.open) renderPurchaseSkuOptions();
 }
 
 function updatePurchaseLineControls() {
@@ -920,6 +960,8 @@ function updatePurchaseLineControls() {
   const count = rows.length;
   const hasCatalog = state.products.some((item) => item.skus.length);
   byId("add-purchase-line").disabled = !hasCatalog || count >= maxPurchaseLines;
+  byId("purchase-line-count").textContent = `${count} / ${maxPurchaseLines}`;
+  byId("purchase-lines-empty").hidden = !hasCatalog || count > 0;
   byId("save-purchase").disabled = !count;
   byId("purchase-catalog-empty").hidden = hasCatalog || count > 0;
   rows.forEach((line, index) => {
@@ -928,6 +970,7 @@ function updatePurchaseLineControls() {
     remove.hidden = count === 1 && !hasCatalog;
     remove.setAttribute("aria-label", `移除第 ${index + 1} 行 SKU`);
   });
+  updatePurchaseSkuChoices(rows);
   updatePurchaseTotal();
 }
 
@@ -949,31 +992,83 @@ function updatePurchaseTotal() {
   byId("purchase-total").textContent = purchaseMoney(total);
 }
 
-async function prefillPurchasePrice(line) {
-  const product = line.querySelector('[name="productId"]');
-  const sku = line.querySelector('[name="skuCode"]');
-  const price = line.querySelector('[name="unitPrice"]');
-  const productID = product.value;
-  const code = sku.value;
-  const sequence = (purchaseCostRequests.get(line) || 0) + 1;
-  purchaseCostRequests.set(line, sequence);
-  price.value = "";
-  updatePurchaseTotal();
-  if (!productID || !code) return;
-  try {
-    const item = await request(`/products/${productID}`);
-    if (purchaseCostRequests.get(line) !== sequence || !line.isConnected || state.view !== "purchase-editor" ||
-      product.value !== productID || sku.value !== code || price.value) return;
-    const entry = item.skus.find((entry) => entry.code === code);
-    if (entry && entry.cost <= Number(price.max)) {
-      price.value = String(Math.round(entry.cost * 10000) / 10000);
-      updatePurchaseTotal();
+function prefillPurchasePrice(line) {
+  const id = Number(line.querySelector('[name="productId"]').value);
+  const code = line.querySelector('[name="skuCode"]').value;
+  const sku = state.products.find((item) => item.id === id)?.skus.find((item) => item.code === code);
+  line.querySelector('[name="unitPrice"]').value = sku ? Math.round(sku.cost * 10000) / 10000 : "";
+}
+
+function purchaseOptionKey(input) {
+  return `${input.closest("fieldset").dataset.productId}:${input.value}`;
+}
+
+function pendingPurchaseSkuOptions() {
+  return purchaseSkuOptions.querySelectorAll("input:enabled:checked");
+}
+
+function renderPurchaseSkuOptions() {
+  const selected = new Set(Array.from(pendingPurchaseSkuOptions(), purchaseOptionKey));
+  const inOrder = purchaseSkuMatcher(purchaseLineRows());
+  const groups = document.createDocumentFragment();
+  for (const product of state.products) {
+    if (!product.skus.length) continue;
+    const group = node("fieldset");
+    group.dataset.productId = product.id;
+    group.append(node("legend", product.name));
+    for (const sku of product.skus) {
+      const key = `${product.id}:${sku.code}`;
+      const option = node("label", undefined, "purchase-check");
+      const input = node("input");
+      input.type = "checkbox";
+      input.value = sku.code;
+      input.disabled = inOrder(product.id, product.name, sku.code);
+      input.checked = input.disabled || selected.has(key);
+      option.append(input, node("span", sku.name === sku.code ? sku.code : `${sku.code} · ${sku.name}`));
+      if (input.disabled) option.append(node("small", "已在单中"));
+      group.append(option);
     }
-  } catch (error) {
-    if (purchaseCostRequests.get(line) === sequence && line.isConnected && state.view === "purchase-editor" && !workspace.hidden) {
-      purchaseStatus(byId("purchase-form-status"), `读取档案成本失败，可手动填写采购单价。${error.message}`, true);
-    }
+    groups.append(group);
   }
+  purchaseSkuOptions.replaceChildren(groups);
+  filterPurchaseSkuOptions();
+}
+
+function filterPurchaseSkuOptions() {
+  const query = byId("purchase-sku-search").value.trim().toLowerCase();
+  let matches = 0;
+  for (const group of purchaseSkuOptions.children) {
+    const productMatches = group.firstElementChild.textContent.toLowerCase().includes(query);
+    let visible = 0;
+    for (const label of group.querySelectorAll("label")) {
+      label.hidden = !productMatches && !label.textContent.toLowerCase().includes(query);
+      if (!label.hidden) visible++;
+    }
+    group.hidden = !visible;
+    matches += visible;
+  }
+  byId("purchase-sku-no-results").hidden = matches > 0;
+  updatePurchaseSkuSelection();
+}
+
+function visiblePurchaseSkuOptions() {
+  return purchaseSkuOptions.querySelectorAll("label:not([hidden]) input:enabled");
+}
+
+function updatePurchaseSkuSelection() {
+  const visible = visiblePurchaseSkuOptions();
+  const visibleChecked = purchaseSkuOptions.querySelectorAll("label:not([hidden]) input:enabled:checked").length;
+  const all = byId("purchase-sku-all");
+  all.disabled = !visible.length;
+  all.checked = visible.length > 0 && visibleChecked === visible.length;
+  all.indeterminate = visibleChecked > 0 && visibleChecked < visible.length;
+
+  const count = pendingPurchaseSkuOptions().length;
+  const capacity = maxPurchaseLines - purchaseLineRows().length;
+  const status = byId("purchase-sku-count");
+  status.classList.toggle("error", count > capacity);
+  status.textContent = count > capacity ? `超出 ${count - capacity} 项，请减少勾选` : `待添加 ${count} 项，最多可添加 ${capacity} 项`;
+  byId("confirm-purchase-skus").disabled = !count || count > capacity;
 }
 
 async function savePurchase(event) {
@@ -1838,7 +1933,7 @@ function productSort(left, right) {
 function updateProductSummary(item) {
   const { id, name, categoryId, category, updatedAt } = item;
   const summary = { id, name, categoryId, category, updatedAt, coverId: item.images[0] ?? 0,
-    skus: item.skus.map(({ code, name }) => ({ code, name })) };
+    skus: item.skus.map(({ code, name, cost }) => ({ code, name, cost })) };
   state.products = upsert(state.products, summary, productSort);
   state.productPage = 0;
 }
@@ -2315,9 +2410,30 @@ byId("next-purchases").addEventListener("click", () => {
   loadPurchaseOrders();
 });
 byId("add-purchase-line").addEventListener("click", () => {
-  const line = appendPurchaseLine();
+  byId("purchase-sku-search").value = "";
+  renderPurchaseSkuOptions();
+  purchaseSkuDialog.showModal();
+});
+purchaseSkuDialog.addEventListener("close", () => purchaseSkuOptions.replaceChildren());
+byId("purchase-sku-search").addEventListener("input", filterPurchaseSkuOptions);
+purchaseSkuOptions.addEventListener("change", updatePurchaseSkuSelection);
+byId("purchase-sku-all").addEventListener("change", (event) => {
+  for (const input of visiblePurchaseSkuOptions()) input.checked = event.target.checked;
+  updatePurchaseSkuSelection();
+});
+byId("confirm-purchase-skus").addEventListener("click", () => {
+  if (!purchaseSkuDialog.open) return;
+  const selected = pendingPurchaseSkuOptions();
+  if (!selected.length || selected.length + purchaseLineRows().length > maxPurchaseLines) return;
+  const fragment = document.createDocumentFragment();
+  for (const input of selected) {
+    fragment.append(createPurchaseLine({ productId: input.closest("fieldset").dataset.productId, skuCode: input.value }));
+  }
+  const quantity = fragment.firstElementChild.querySelector('[name="quantity"]');
+  purchaseLines.append(fragment);
   updatePurchaseLineControls();
-  line.querySelector('[name="productId"]').focus();
+  purchaseSkuDialog.close();
+  quantity.focus();
 });
 purchaseLines.addEventListener("click", (event) => {
   const remove = event.target.closest("[data-remove-purchase]");
@@ -2338,15 +2454,15 @@ purchaseLines.addEventListener("change", (event) => {
   if (name === "productId") {
     line.querySelector('[name="skuCode"]').value = "";
     renderLineSKUs(line, true);
-    updatePurchaseLineControls();
   }
   prefillPurchasePrice(line);
+  if (name === "productId") updatePurchaseLineControls();
+  else {
+    updatePurchaseSkuChoices(purchaseLineRows());
+    updatePurchaseTotal();
+  }
 });
 purchaseForm.addEventListener("input", (event) => {
-  if (event.target.name === "unitPrice") {
-    const line = event.target.closest(".purchase-line");
-    purchaseCostRequests.set(line, (purchaseCostRequests.get(line) || 0) + 1);
-  }
   if (event.target.name === "unitPrice" || event.target.name === "quantity") updatePurchaseTotal();
 });
 purchaseForm.addEventListener("submit", savePurchase);
