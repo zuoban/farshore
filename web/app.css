@@ -177,6 +177,8 @@ td .button { min-height: var(--row-action-height); padding: 4px 8px; }
 .row-heading { min-width: 112px; font-weight: 600; overflow-wrap: anywhere; }
 .row-heading .muted { font-weight: 400; }
 .product-name { display: flex; align-items: center; gap: 12px; }
+.product-name.product-check { color: inherit; font: inherit; }
+.archive-bar { min-height: 0; flex-wrap: wrap; padding-block: 4px; border-top: 1px solid var(--line); }
 .catalog-match { display: inline-grid; gap: 4px; max-width: 15rem; text-align: start; white-space: normal; overflow-wrap: anywhere; }
 .catalog-match > small { color: var(--muted); font-size: 12px; }
 .catalog-match .select-control { width: clamp(9rem, 18vw, 15rem); max-width: 100%; margin: 0; }
@@ -278,8 +280,8 @@ td .button { min-height: var(--row-action-height); padding: 4px 8px; }
 #purchase-form-status { margin-top: 12px; }
 .purchase-picker-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 12px 24px; border-bottom: 1px solid var(--line); }
 .purchase-picker-tools .search { flex: 1 1 220px; }
-.purchase-check { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
-.purchase-check input { flex: 0 0 16px; width: 16px; height: 16px; min-height: 0; padding: 0; margin: 0; accent-color: var(--accent); }
+:is(.purchase-check, .product-check) { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
+:is(.purchase-check, .product-check) input { flex: 0 0 16px; width: 16px; height: 16px; min-height: 0; padding: 0; margin: 0; accent-color: var(--accent); }
 .purchase-picker-body fieldset + fieldset { margin-top: 16px; }
 .purchase-picker-body legend { width: 100%; margin-bottom: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .purchase-picker-body .purchase-check { padding: 4px 8px; border-radius: var(--radius); font-size: 14px; font-weight: 400; overflow-wrap: anywhere; }
@@ -448,6 +450,7 @@ dialog::backdrop { background: rgb(26 29 24 / 42%); }
 .dialog-header, .dialog-footer { display: flex; align-items: center; justify-content: space-between; flex: none; gap: 8px; padding: 12px 24px; }
 .dialog-header { border-bottom: 1px solid var(--line); }
 .dialog-header h2 { font-size: 22px; }
+#product-import-filename { overflow-wrap: anywhere; }
 .dialog-footer { border-top: 1px solid var(--line); }
 .footer-actions { display: flex; gap: 8px; margin-left: auto; }
 .close-button { width: var(--compact-height); min-height: var(--compact-height); padding: 4px; color: var(--text); }

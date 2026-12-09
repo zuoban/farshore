@@ -100,9 +100,10 @@ type upload struct {
 }
 
 type productImageChanges struct {
-	cover    *upload
-	skus     map[int]upload
-	sourceID int64
+	cover        *upload
+	skus         map[int]upload
+	sourceID     int64
+	archiveImage func(int64) (upload, error) // resolves a package-local reference, never a database ID
 }
 
 type store struct {
@@ -257,6 +258,7 @@ func initializeStore(db *sql.DB) error {
 	}
 	if _, err := tx.Exec(`
 		CREATE INDEX IF NOT EXISTS products_by_category ON products(category_id);
+		CREATE INDEX IF NOT EXISTS products_by_name ON products(name);
 		CREATE INDEX IF NOT EXISTS products_by_updated ON products(updated_at DESC, id DESC);
 		WITH ranked_gallery AS (
 			SELECT id, ROW_NUMBER() OVER (PARTITION BY product_id ORDER BY position, id) AS image_rank
@@ -628,7 +630,7 @@ func writeProduct(ctx context.Context, tx *sql.Tx, item *product, images product
 		}
 		item.Images = []int64{imageID}
 	} else if len(item.Images) > 0 {
-		item.Images[0], err = writeImageReference(ctx, tx, item.ID, images.sourceID, item.Images[0], 0)
+		item.Images[0], err = images.writeReference(ctx, tx, item.ID, item.Images[0], 0)
 		if err != nil {
 			return err
 		}
@@ -638,7 +640,7 @@ func writeProduct(ctx context.Context, tx *sql.Tx, item *product, images product
 		if file, exists := images.skus[position]; exists {
 			entry.ImageID, err = saveImage(ctx, tx, item.ID, skuImagePosition, file)
 		} else if entry.ImageID != 0 {
-			entry.ImageID, err = writeImageReference(ctx, tx, item.ID, images.sourceID, entry.ImageID, skuImagePosition)
+			entry.ImageID, err = images.writeReference(ctx, tx, item.ID, entry.ImageID, skuImagePosition)
 		}
 		if err != nil {
 			return err
@@ -682,14 +684,21 @@ func productWriteError(ctx context.Context, tx *sql.Tx, id int64, err error) err
 	return errProductConflict
 }
 
-func writeImageReference(ctx context.Context, tx *sql.Tx, productID, sourceID, imageID int64, position int) (int64, error) {
+func (images productImageChanges) writeReference(ctx context.Context, tx *sql.Tx, productID, imageID int64, position int) (int64, error) {
+	if images.archiveImage != nil {
+		file, err := images.archiveImage(imageID)
+		if err != nil {
+			return 0, err
+		}
+		return saveImage(ctx, tx, productID, position, file)
+	}
 	var err error
-	if sourceID == 0 {
+	if images.sourceID == 0 {
 		err = changed(tx.ExecContext(ctx, `UPDATE images SET position=? WHERE product_id=? AND id=? AND position=-1`, position, productID, imageID))
 	} else {
 		err = tx.QueryRowContext(ctx, `INSERT INTO images (product_id, position, media_type, content)
 			SELECT ?, ?, media_type, content FROM images WHERE product_id=? AND id=?
-			RETURNING id`, productID, position, sourceID, imageID).Scan(&imageID)
+			RETURNING id`, productID, position, images.sourceID, imageID).Scan(&imageID)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, errInvalidImages

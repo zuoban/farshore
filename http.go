@@ -45,6 +45,8 @@ func newRouter(data *store, gate *access, rates *exchangeRates, mcpToken string,
 	private.Use(gate.protect)
 	private.GET("/products", data.listProducts)
 	private.POST("/products", data.writeProduct)
+	private.POST("/products/export", data.exportProductArchive)
+	private.POST("/products/import", data.importProductArchive)
 	private.GET("/products/:id", data.getProduct)
 	private.PUT("/products/:id", data.writeProduct)
 	private.DELETE("/products/:id", data.deleteProduct)
@@ -249,6 +251,10 @@ func readUpload(header *multipart.FileHeader) (upload, error) {
 		return upload{}, errors.New("无法读取上传的图片")
 	}
 	defer file.Close()
+	return readProductImage(file)
+}
+
+func readProductImage(file io.Reader) (upload, error) {
 	content, err := io.ReadAll(io.LimitReader(file, maxImageSize+1))
 	if err != nil || len(content) > maxImageSize {
 		return upload{}, errors.New("无法读取图片或图片超过 5 MB")

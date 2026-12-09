@@ -144,6 +144,8 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	send("GET", "/", "", nil, nil, 200)
 	send("GET", "/api/products", "", nil, nil, 401)
 	send("POST", "/api/products/1/copy", "", nil, nil, 401)
+	send("POST", "/api/products/export", "application/json", strings.NewReader(`{"ids":[1]}`), nil, 401)
+	send("POST", "/api/products/import", "", nil, nil, 401)
 	send("GET", "/api/categories", "", nil, nil, 401)
 	send("POST", "/api/categories", "application/json", strings.NewReader(`{"name":"家居"}`), nil, 401)
 	send("GET", "/api/exchange-rates", "", nil, nil, 401)
