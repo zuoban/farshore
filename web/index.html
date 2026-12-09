@@ -49,6 +49,9 @@
         <svg class="icon" aria-hidden="true"><use href="#icon-chevron-down"/></svg>
       </button>
       <nav id="workspace-menu" aria-label="工作台">
+        <button id="open-command-palette" class="button secondary command-trigger" type="button" aria-haspopup="dialog" aria-controls="command-palette" aria-keyshortcuts="Meta+K Control+K">
+          <svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg>快捷操作<kbd id="command-shortcut" aria-hidden="true">Ctrl+K</kbd>
+        </button>
         <a href="#products" data-view="products"><svg class="icon" aria-hidden="true"><use href="#icon-package"/></svg>商品档案</a>
         <a href="#categories" data-view="categories"><svg class="icon" aria-hidden="true"><use href="#icon-category"/></svg>商品分类</a>
         <a href="#purchase-orders" data-view="purchase-orders"><svg class="icon" aria-hidden="true"><use href="#icon-purchase"/></svg>采购单</a>
@@ -565,6 +568,15 @@
         </div></fieldset>
       </div>
   </template>
+
+  <dialog id="command-palette" class="command-palette" aria-labelledby="command-title">
+    <div class="dialog-form">
+      <header class="dialog-header"><h2 id="command-title">快捷操作</h2><button id="close-command-palette" class="button close-button" type="button" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button></header>
+      <label class="search"><svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg><input id="command-search" type="text" role="combobox" aria-label="搜索操作" aria-controls="command-list" aria-autocomplete="list" aria-expanded="false" placeholder="搜索操作" autocomplete="off" autofocus></label>
+      <ul id="command-list" class="command-results" role="listbox" aria-label="匹配的操作"></ul>
+      <p id="command-empty" role="status" hidden>没有匹配的操作</p>
+    </div>
+  </dialog>
 
   <dialog id="purchase-sku-dialog" class="market-dialog" aria-labelledby="purchase-sku-title">
     <div class="dialog-form">

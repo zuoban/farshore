@@ -104,6 +104,8 @@ h3 { font-size: 16px; }
 .sidebar nav a[aria-current="page"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .sidebar nav a[aria-current="page"]::before { content: ""; position: absolute; inset: 12px auto 12px 0; width: 2px; border-radius: 2px; background: currentColor; }
 .sidebar .sidebar-action { margin-top: auto; justify-content: flex-start; color: var(--text); }
+.command-trigger { grid-column: 1 / -1; margin-bottom: 4px; }
+.command-trigger kbd { margin-inline-start: auto; color: var(--muted); font: 12px var(--mono); }
 main { width: min(100%, 1480px); margin-inline: auto; padding: 40px 32px 64px; }
 .page-header { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin-bottom: 32px; }
 .page-header p, .editor-header p { color: var(--text); margin-top: 8px; }
@@ -443,6 +445,13 @@ dialog::backdrop { background: rgb(26 29 24 / 42%); }
 .dialog-footer { border-top: 1px solid var(--line); }
 .footer-actions { display: flex; gap: 8px; margin-left: auto; }
 .close-button { width: var(--compact-height); min-height: var(--compact-height); padding: 4px; color: var(--text); }
+.command-palette { width: min(480px, calc(100% - 24px)); margin: min(8dvh, 64px) auto auto; }
+.command-palette .search { flex: none; width: auto; margin: 16px; }
+.command-results { min-height: 0; max-height: 46dvh; overflow-y: auto; overscroll-behavior: contain; list-style: none; margin: 0; padding: 0 8px 8px; }
+.command-results li { display: flex; align-items: center; min-height: var(--control-height); padding: 6px 12px; border-radius: var(--radius); overflow-wrap: anywhere; cursor: pointer; }
+.command-results li:hover { background: var(--raised); }
+.command-results [aria-selected="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+#command-empty { padding: 0 16px 24px; color: var(--text); text-align: center; }
 .editor-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 16px; margin-bottom: 16px; }
 .editor-header h1 { font-size: 32px; font-weight: 500; overflow-wrap: anywhere; }
 .back-link { grid-column: 1 / -1; justify-self: start; min-height: var(--compact-height); margin-inline-start: -8px; padding: 4px 8px; }

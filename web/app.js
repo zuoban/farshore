@@ -4,6 +4,24 @@ const byId = (id) => document.getElementById(id);
 const workspace = byId("workspace");
 const navToggle = byId("nav-toggle");
 const navMenu = byId("workspace-menu");
+const commandPalette = byId("command-palette");
+const commandSearch = byId("command-search");
+const commandList = byId("command-list");
+if (/Mac|iOS|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform || navigator.platform)) {
+  byId("command-shortcut").textContent = "⌘K";
+}
+const commandOptions = [
+  ...navMenu.querySelectorAll("a[data-view]"),
+  document.querySelector('#products .page-header a[href="#products/new"]'),
+  document.querySelector('#purchase-orders .page-header a[href="#purchase-orders/new"]'),
+].map((link, index) => {
+  const option = node("li", link.textContent.trim());
+  option.id = `command-option-${index}`;
+  option.setAttribute("role", "option");
+  option.setAttribute("aria-selected", "false");
+  option.dataset.hash = link.hash;
+  return option;
+});
 const loginView = byId("login-view");
 const categoryDialog = byId("category-dialog");
 const marketDialog = byId("market-dialog");
@@ -160,6 +178,7 @@ async function request(path, options = {}) {
 }
 
 async function showLogin() {
+  closeCommandPalette();
   dialogOpenRequest++;
   workspace.hidden = true;
   closeProductEditor();
@@ -223,6 +242,7 @@ function setNavExpanded(open) {
 }
 
 function navigate(focusHeading = false) {
+  closeCommandPalette();
   setNavExpanded(false);
   const hash = location.hash.slice(1);
   const productRoute = hash.match(/^products\/(?:new(\?from=pricing)?|([1-9]\d*)\/edit)$/);
@@ -1963,6 +1983,101 @@ function categorySort(left, right) {
 function marketSort(left, right) {
   return left.name.localeCompare(right.name) || left.platform.localeCompare(right.platform) || left.id - right.id;
 }
+
+let commandOpener;
+let activeCommand;
+
+function selectCommand(option) {
+  activeCommand?.setAttribute("aria-selected", "false");
+  activeCommand = option;
+  if (!option) {
+    commandSearch.removeAttribute("aria-activedescendant");
+    return;
+  }
+  option.setAttribute("aria-selected", "true");
+  commandSearch.setAttribute("aria-activedescendant", option.id);
+  option.scrollIntoView({ block: "nearest" });
+}
+
+function showCommandOptions(options) {
+  commandList.replaceChildren(...options);
+  byId("command-empty").hidden = options.length !== 0;
+  selectCommand(options[0]);
+}
+
+function canOpenCommandPalette() {
+  return !workspace.hidden && !skuDrag && !document.querySelector("dialog[open]");
+}
+
+function openCommandPalette(opener = document.activeElement) {
+  if (!canOpenCommandPalette()) return false;
+  commandOpener = opener;
+  setNavExpanded(false);
+  commandSearch.value = "";
+  commandPalette.showModal();
+  dialogOpenRequest++;
+  commandSearch.setAttribute("aria-expanded", "true");
+  showCommandOptions(commandOptions);
+  return true;
+}
+
+function closeCommandPalette(restoreFocus = false) {
+  if (!commandPalette.open) return;
+  commandPalette.close();
+  commandSearch.setAttribute("aria-expanded", "false");
+  if (restoreFocus) {
+    const target = commandOpener.getClientRects().length ? commandOpener : navToggle;
+    target.focus({ preventScroll: true });
+  }
+  commandOpener = null;
+}
+
+function executeCommand(option) {
+  const hash = option.dataset.hash;
+  const sameRoute = location.hash === hash;
+  closeCommandPalette(sameRoute);
+  if (!sameRoute) location.hash = hash;
+}
+
+function isComposingKey(event) {
+  return event.isComposing || event.keyCode === 229;
+}
+
+byId("open-command-palette").addEventListener("click", (event) => openCommandPalette(event.currentTarget));
+document.addEventListener("keydown", (event) => {
+  if (event.defaultPrevented || isComposingKey(event) || event.key.toLowerCase() !== "k" ||
+      event.metaKey === event.ctrlKey || event.altKey || event.shiftKey) return;
+  if (event.repeat) {
+    if (commandPalette.open || canOpenCommandPalette()) event.preventDefault();
+    return;
+  }
+  if (commandPalette.open) closeCommandPalette(true);
+  else if (!openCommandPalette()) return;
+  event.preventDefault();
+});
+
+byId("close-command-palette").addEventListener("click", () => closeCommandPalette(true));
+commandPalette.addEventListener("cancel", (event) => {
+  event.preventDefault();
+  closeCommandPalette(true);
+});
+commandSearch.addEventListener("input", () => {
+  const query = commandSearch.value.trim().toLowerCase();
+  showCommandOptions(query ? commandOptions.filter((option) => option.textContent.toLowerCase().includes(query)) : commandOptions);
+});
+commandSearch.addEventListener("keydown", (event) => {
+  if (!activeCommand || event.defaultPrevented || isComposingKey(event) ||
+      event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (event.key === "ArrowUp") selectCommand(activeCommand.previousElementSibling || activeCommand);
+  else if (event.key === "ArrowDown") selectCommand(activeCommand.nextElementSibling || activeCommand);
+  else if (event.key === "Enter") executeCommand(activeCommand);
+  else return;
+  event.preventDefault();
+});
+commandList.addEventListener("click", (event) => {
+  const option = event.target.closest('[role="option"]');
+  if (option) executeCommand(option);
+});
 
 navToggle.addEventListener("click", () => setNavExpanded(navToggle.getAttribute("aria-expanded") !== "true"));
 const sidebar = navMenu.closest(".sidebar");
