@@ -451,11 +451,10 @@ dialog::backdrop { background: rgb(26 29 24 / 42%); }
 .command-palette .search { flex: none; width: auto; margin: 12px 16px; }
 .command-palette .search:has(#command-clear:not([hidden])) input { padding-inline-end: 4em; }
 #command-clear { position: absolute; inset: 0 0 0 auto; color: var(--accent); outline-offset: -3px; }
-.command-results { min-height: 0; max-height: 52dvh; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 8px; }
+.command-results { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 8px; }
 .command-results [role="group"]:not([hidden]) + [role="group"] { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
 .command-group-title { padding: 4px 8px; color: var(--muted); font-size: 13px; font-weight: 600; }
 .command-option { display: flex; align-items: center; gap: 12px; min-height: var(--control-height); padding: 6px 8px; border-radius: var(--radius); overflow-wrap: anywhere; cursor: pointer; }
-.command-option:hover { background: var(--raised); }
 .command-option[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 #command-empty { padding: 16px 16px 28px; text-align: center; }
 #command-empty p { margin-top: 4px; color: var(--text); font-size: 13px; }
@@ -463,6 +462,9 @@ dialog::backdrop { background: rgb(26 29 24 / 42%); }
 .command-keys kbd { border: 1px solid var(--line); border-radius: 4px; padding: 1px 4px; background: var(--rail); color: var(--text); font: 12px var(--mono); }
 .command-keys span:last-child { margin-inline-start: auto; }
 #command-list[hidden] ~ .command-keys { display: none; }
+@media (max-width: 760px), (max-height: 520px) {
+  .command-results { max-height: 52dvh; }
+}
 @media (hover: none), (max-height: 480px) {
   .command-keys { display: none; }
 }

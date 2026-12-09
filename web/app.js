@@ -11,9 +11,15 @@ const commandClear = byId("command-clear");
 if (/Mac|iOS|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform || navigator.platform)) {
   byId("command-shortcut").textContent = "⌘K";
 }
+function normalizeCommandText(text) {
+  return text.normalize("NFKC").toLowerCase();
+}
+
 function commandGroup(id, links) {
   const options = Array.from(links, (link) => {
-    const option = node("div", link.textContent.trim(), "command-option");
+    const label = link.textContent.trim();
+    const option = node("div", label, "command-option");
+    option.dataset.search = normalizeCommandText(label).replace(/\s+/g, "");
     option.id = `command-option-${link.hash.slice(1).replace("/", "-")}`;
     option.setAttribute("role", "option");
     option.setAttribute("aria-selected", "false");
@@ -1994,6 +2000,7 @@ let activeCommand;
 const visibleCommands = [];
 
 function selectCommand(option) {
+  if (activeCommand === option) return;
   activeCommand?.setAttribute("aria-selected", "false");
   activeCommand = option;
   if (!option) {
@@ -2002,14 +2009,13 @@ function selectCommand(option) {
   }
   option.setAttribute("aria-selected", "true");
   commandSearch.setAttribute("aria-activedescendant", option.id);
-  option.scrollIntoView({ block: "nearest" });
 }
 
 function filterCommands() {
-  const query = commandSearch.value.trim().toLowerCase();
+  const terms = normalizeCommandText(commandSearch.value).match(/\S+/g);
   visibleCommands.length = 0;
   for (const { list, options } of commandGroups) {
-    const matches = query ? options.filter((option) => option.textContent.toLowerCase().includes(query)) : options;
+    const matches = terms ? options.filter(({ dataset }) => terms.every((term) => dataset.search.includes(term))) : options;
     list.replaceChildren(...matches);
     list.parentElement.hidden = !matches.length;
     visibleCommands.push(...matches);
@@ -2092,10 +2098,18 @@ commandSearch.addEventListener("keydown", (event) => {
       event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   if (event.key === "ArrowUp" || event.key === "ArrowDown") {
     const next = visibleCommands[visibleCommands.indexOf(activeCommand) + (event.key === "ArrowDown" ? 1 : -1)];
-    if (next) selectCommand(next);
+    if (next) {
+      selectCommand(next);
+      next.scrollIntoView({ block: "nearest" });
+    }
   } else if (event.key === "Enter") executeCommand(activeCommand);
   else return;
   event.preventDefault();
+});
+commandList.addEventListener("pointermove", (event) => {
+  if (event.pointerType !== "mouse" || event.buttons) return;
+  const option = event.target.closest('[role="option"]');
+  if (option) selectCommand(option);
 });
 commandList.addEventListener("click", (event) => {
   const option = event.target.closest('[role="option"]');
