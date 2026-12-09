@@ -7,21 +7,26 @@ const navMenu = byId("workspace-menu");
 const commandPalette = byId("command-palette");
 const commandSearch = byId("command-search");
 const commandList = byId("command-list");
+const commandClear = byId("command-clear");
 if (/Mac|iOS|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform || navigator.platform)) {
   byId("command-shortcut").textContent = "⌘K";
 }
-const commandOptions = [
-  ...navMenu.querySelectorAll("a[data-view]"),
-  document.querySelector('#products .page-header a[href="#products/new"]'),
-  document.querySelector('#purchase-orders .page-header a[href="#purchase-orders/new"]'),
-].map((link, index) => {
-  const option = node("li", link.textContent.trim());
-  option.id = `command-option-${index}`;
-  option.setAttribute("role", "option");
-  option.setAttribute("aria-selected", "false");
-  option.dataset.hash = link.hash;
-  return option;
-});
+function commandGroup(id, links) {
+  const options = Array.from(links, (link) => {
+    const option = node("div", link.textContent.trim(), "command-option");
+    option.id = `command-option-${link.hash.slice(1).replace("/", "-")}`;
+    option.setAttribute("role", "option");
+    option.setAttribute("aria-selected", "false");
+    option.dataset.hash = link.hash;
+    option.prepend(link.querySelector(".icon").cloneNode(true));
+    return option;
+  });
+  return { list: byId(id), options };
+}
+const commandGroups = [
+  commandGroup("command-pages", navMenu.querySelectorAll("a[data-view]")),
+  commandGroup("command-create", document.querySelectorAll('#products .page-header a[href="#products/new"], #purchase-orders .page-header a[href="#purchase-orders/new"]')),
+];
 const loginView = byId("login-view");
 const categoryDialog = byId("category-dialog");
 const marketDialog = byId("market-dialog");
@@ -1986,6 +1991,7 @@ function marketSort(left, right) {
 
 let commandOpener;
 let activeCommand;
+const visibleCommands = [];
 
 function selectCommand(option) {
   activeCommand?.setAttribute("aria-selected", "false");
@@ -1999,10 +2005,23 @@ function selectCommand(option) {
   option.scrollIntoView({ block: "nearest" });
 }
 
-function showCommandOptions(options) {
-  commandList.replaceChildren(...options);
-  byId("command-empty").hidden = options.length !== 0;
-  selectCommand(options[0]);
+function filterCommands() {
+  const query = commandSearch.value.trim().toLowerCase();
+  visibleCommands.length = 0;
+  for (const { list, options } of commandGroups) {
+    const matches = query ? options.filter((option) => option.textContent.toLowerCase().includes(query)) : options;
+    list.replaceChildren(...matches);
+    list.parentElement.hidden = !matches.length;
+    visibleCommands.push(...matches);
+  }
+  const count = visibleCommands.length;
+  byId("command-count").textContent = `${count} 项操作`;
+  commandClear.hidden = !commandSearch.value;
+  byId("command-empty").hidden = count !== 0;
+  commandList.hidden = count === 0;
+  commandSearch.setAttribute("aria-expanded", String(count !== 0));
+  commandList.scrollTop = 0;
+  selectCommand(visibleCommands[0]);
 }
 
 function canOpenCommandPalette() {
@@ -2016,8 +2035,7 @@ function openCommandPalette(opener = document.activeElement) {
   commandSearch.value = "";
   commandPalette.showModal();
   dialogOpenRequest++;
-  commandSearch.setAttribute("aria-expanded", "true");
-  showCommandOptions(commandOptions);
+  filterCommands();
   return true;
 }
 
@@ -2043,7 +2061,9 @@ function isComposingKey(event) {
   return event.isComposing || event.keyCode === 229;
 }
 
-byId("open-command-palette").addEventListener("click", (event) => openCommandPalette(event.currentTarget));
+for (const trigger of document.querySelectorAll('button[aria-controls="command-palette"]')) {
+  trigger.addEventListener("click", () => openCommandPalette(trigger));
+}
 document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || isComposingKey(event) || event.key.toLowerCase() !== "k" ||
       event.metaKey === event.ctrlKey || event.altKey || event.shiftKey) return;
@@ -2061,16 +2081,19 @@ commandPalette.addEventListener("cancel", (event) => {
   event.preventDefault();
   closeCommandPalette(true);
 });
-commandSearch.addEventListener("input", () => {
-  const query = commandSearch.value.trim().toLowerCase();
-  showCommandOptions(query ? commandOptions.filter((option) => option.textContent.toLowerCase().includes(query)) : commandOptions);
+commandSearch.addEventListener("input", filterCommands);
+commandClear.addEventListener("click", () => {
+  commandSearch.value = "";
+  filterCommands();
+  commandSearch.focus({ preventScroll: true });
 });
 commandSearch.addEventListener("keydown", (event) => {
   if (!activeCommand || event.defaultPrevented || isComposingKey(event) ||
       event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-  if (event.key === "ArrowUp") selectCommand(activeCommand.previousElementSibling || activeCommand);
-  else if (event.key === "ArrowDown") selectCommand(activeCommand.nextElementSibling || activeCommand);
-  else if (event.key === "Enter") executeCommand(activeCommand);
+  if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+    const next = visibleCommands[visibleCommands.indexOf(activeCommand) + (event.key === "ArrowDown" ? 1 : -1)];
+    if (next) selectCommand(next);
+  } else if (event.key === "Enter") executeCommand(activeCommand);
   else return;
   event.preventDefault();
 });

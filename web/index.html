@@ -44,6 +44,9 @@
   <div id="workspace" class="workspace" hidden>
     <aside class="sidebar">
       <a href="#products" class="brand" aria-label="Farshore 远岸"><span class="brand-mark" aria-hidden="true"></span><span>Farshore <small>远岸</small></span></a>
+      <button id="mobile-command-trigger" class="button secondary command-mobile-trigger" type="button" aria-label="搜索快捷操作" aria-haspopup="dialog" aria-controls="command-palette">
+        <svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg>
+      </button>
       <button id="nav-toggle" class="button secondary nav-toggle" type="button" aria-controls="workspace-menu" aria-expanded="false">
         <span class="visually-hidden">切换栏目：</span><span id="nav-current">商品档案</span>
         <svg class="icon" aria-hidden="true"><use href="#icon-chevron-down"/></svg>
@@ -571,10 +574,27 @@
 
   <dialog id="command-palette" class="command-palette" aria-labelledby="command-title">
     <div class="dialog-form">
-      <header class="dialog-header"><h2 id="command-title">快捷操作</h2><button id="close-command-palette" class="button close-button" type="button" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button></header>
-      <label class="search"><svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg><input id="command-search" type="text" role="combobox" aria-label="搜索操作" aria-controls="command-list" aria-autocomplete="list" aria-expanded="false" placeholder="搜索操作" autocomplete="off" autofocus></label>
-      <ul id="command-list" class="command-results" role="listbox" aria-label="匹配的操作"></ul>
-      <p id="command-empty" role="status" hidden>没有匹配的操作</p>
+      <header class="dialog-header">
+        <div class="command-heading"><h2 id="command-title">快捷操作</h2><span id="command-count" class="count" role="status"></span></div>
+        <button id="close-command-palette" class="button close-button" type="button" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
+      </header>
+      <div class="search">
+        <svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg>
+        <input id="command-search" type="text" role="combobox" aria-label="搜索操作" aria-controls="command-list" aria-autocomplete="list" aria-expanded="false" placeholder="按操作名称搜索，如「采购」" enterkeyhint="go" autocomplete="off" autofocus>
+        <button id="command-clear" class="button text-button" type="button" aria-label="清除搜索" hidden>清除</button>
+      </div>
+      <div id="command-list" class="command-results" role="listbox" aria-label="匹配的操作">
+        <div role="group" aria-labelledby="command-pages-label">
+          <p id="command-pages-label" class="command-group-title">前往页面</p>
+          <div id="command-pages"></div>
+        </div>
+        <div role="group" aria-labelledby="command-create-label">
+          <p id="command-create-label" class="command-group-title">新建表单</p>
+          <div id="command-create"></div>
+        </div>
+      </div>
+      <div id="command-empty" hidden><strong>没有匹配的操作</strong><p>这里只搜索操作名称，不搜索商品或订单记录。</p></div>
+      <footer class="command-keys"><span><kbd>↑</kbd> <kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 打开</span><span><kbd>Esc</kbd> 关闭</span></footer>
     </div>
   </dialog>
 
