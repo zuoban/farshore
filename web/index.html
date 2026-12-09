@@ -55,14 +55,14 @@
         <button id="open-command-palette" class="button secondary command-trigger" type="button" aria-haspopup="dialog" aria-controls="command-palette" aria-keyshortcuts="Meta+K Control+K">
           <svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg>快捷操作<kbd id="command-shortcut" aria-hidden="true">Ctrl+K</kbd>
         </button>
-        <a href="#products" data-view="products"><svg class="icon" aria-hidden="true"><use href="#icon-package"/></svg>商品档案</a>
-        <a href="#categories" data-view="categories"><svg class="icon" aria-hidden="true"><use href="#icon-category"/></svg>商品分类</a>
-        <a href="#purchase-orders" data-view="purchase-orders"><svg class="icon" aria-hidden="true"><use href="#icon-purchase"/></svg>采购单</a>
-        <a href="#pricing" data-view="pricing"><svg class="icon" aria-hidden="true"><use href="#icon-tag"/></svg>商品定价</a>
-        <a href="#order-profit" data-view="order-profit"><svg class="icon" aria-hidden="true"><use href="#icon-calculator"/></svg>订单利润</a>
-        <a href="#markets" data-view="markets"><svg class="icon" aria-hidden="true"><use href="#icon-globe"/></svg>市场与平台</a>
-        <a href="#rates" data-view="rates"><svg class="icon" aria-hidden="true"><use href="#icon-rates"/></svg>汇率</a>
-        <a href="#mcp" data-view="mcp"><svg class="icon" aria-hidden="true"><use href="#icon-connect"/></svg>MCP 配置</a>
+        <a href="#products" data-view="products" data-pinyin="shang pin dang an"><svg class="icon" aria-hidden="true"><use href="#icon-package"/></svg>商品档案</a>
+        <a href="#categories" data-view="categories" data-pinyin="shang pin fen lei"><svg class="icon" aria-hidden="true"><use href="#icon-category"/></svg>商品分类</a>
+        <a href="#purchase-orders" data-view="purchase-orders" data-pinyin="cai gou dan"><svg class="icon" aria-hidden="true"><use href="#icon-purchase"/></svg>采购单</a>
+        <a href="#pricing" data-view="pricing" data-pinyin="shang pin ding jia"><svg class="icon" aria-hidden="true"><use href="#icon-tag"/></svg>商品定价</a>
+        <a href="#order-profit" data-view="order-profit" data-pinyin="ding dan li run"><svg class="icon" aria-hidden="true"><use href="#icon-calculator"/></svg>订单利润</a>
+        <a href="#markets" data-view="markets" data-pinyin="shi chang yu ping tai"><svg class="icon" aria-hidden="true"><use href="#icon-globe"/></svg>市场与平台</a>
+        <a href="#rates" data-view="rates" data-pinyin="hui lü"><svg class="icon" aria-hidden="true"><use href="#icon-rates"/></svg>汇率</a>
+        <a href="#mcp" data-view="mcp" data-pinyin="m c p pei zhi"><svg class="icon" aria-hidden="true"><use href="#icon-connect"/></svg>MCP 配置</a>
         <button id="logout" class="button sidebar-action" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#icon-logout"/></svg>退出工作台</button>
       </nav>
     </aside>
@@ -72,7 +72,7 @@
       <section id="products" class="view" aria-labelledby="products-title">
         <header class="page-header">
           <div><h1 id="products-title" tabindex="-1">商品档案</h1><p>管理商品资料、SKU 采购成本和默认物流参数</p></div>
-          <a class="button primary" href="#products/new"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg>新建商品</a>
+          <a class="button primary" href="#products/new" data-pinyin="xin jian shang pin"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg>新建商品</a>
         </header>
         <dl class="metrics">
           <div><dt>商品总数</dt><dd id="metric-products">0</dd></div>
@@ -228,7 +228,7 @@
       <section id="purchase-orders" class="view" aria-labelledby="purchase-orders-title" hidden>
         <header class="page-header">
           <div><h1 id="purchase-orders-title" tabindex="-1">采购单</h1></div>
-          <a class="button primary" href="#purchase-orders/new"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg>新建采购单</a>
+          <a class="button primary" href="#purchase-orders/new" data-pinyin="xin jian cai gou dan"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg>新建采购单</a>
         </header>
         <div class="surface">
           <form id="purchase-filters" class="purchase-filters" aria-label="筛选采购单">
@@ -580,10 +580,16 @@
       </header>
       <div class="search">
         <svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg>
-        <input id="command-search" type="text" role="combobox" aria-label="搜索操作" aria-controls="command-list" aria-autocomplete="list" aria-expanded="false" placeholder="搜索操作，如「采购 新建」" enterkeyhint="go" autocomplete="off" autofocus>
+        <input id="command-search" type="text" role="combobox" aria-label="搜索操作" aria-description="支持名称、拼音和首字母，多个关键词用空格分开。"
+          aria-controls="command-list" aria-autocomplete="list" aria-expanded="false" placeholder="采购、caigou 或 cg"
+          enterkeyhint="go" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" autofocus>
         <button id="command-clear" class="button text-button" type="button" aria-label="清除搜索" hidden>清除</button>
       </div>
       <div id="command-list" class="command-results" role="listbox" aria-label="匹配的操作">
+        <div role="group" aria-labelledby="command-recent-label" hidden>
+          <p id="command-recent-label" class="command-group-title">最近使用</p>
+          <div id="command-recent"></div>
+        </div>
         <div role="group" aria-labelledby="command-pages-label">
           <p id="command-pages-label" class="command-group-title">前往页面</p>
           <div id="command-pages"></div>
@@ -593,7 +599,7 @@
           <div id="command-create"></div>
         </div>
       </div>
-      <div id="command-empty" hidden><strong>没有匹配的操作</strong><p>试试更短的关键词，如「采购」。这里只搜索操作，不搜索业务记录。</p></div>
+      <div id="command-empty" hidden><strong>没有匹配的操作</strong><p>试试「采购」、caigou 或 cg。这里只搜索操作，不查业务记录。</p></div>
       <footer class="command-keys"><span><kbd>↑</kbd> <kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 打开</span><span><kbd>Esc</kbd> 关闭</span></footer>
     </div>
   </dialog>

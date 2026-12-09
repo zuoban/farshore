@@ -12,14 +12,27 @@ if (/Mac|iOS|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform || naviga
   byId("command-shortcut").textContent = "⌘K";
 }
 function normalizeCommandText(text) {
-  return text.normalize("NFKC").toLowerCase();
+  // Pinyin keyboards use v for ü. Keep that distinction when removing tone marks.
+  return text.normalize("NFKD").toLowerCase()
+    .replace(/u\u0308/g, "v")
+    .replace(/\p{M}+/gu, "")
+    .replace(/([a-z])['’](?=[a-z])/g, "$1");
+}
+
+function commandSearchKey(label, pinyin) {
+  let key = label.replace(/\s+/g, "");
+  if (pinyin) {
+    const syllables = pinyin.split(/\s+/);
+    key += ` ${syllables.join("")} ${syllables.map((syllable) => syllable[0]).join("")}`;
+  }
+  return normalizeCommandText(key);
 }
 
 function commandGroup(id, links) {
   const options = Array.from(links, (link) => {
     const label = link.textContent.trim();
     const option = node("div", label, "command-option");
-    option.dataset.search = normalizeCommandText(label).replace(/\s+/g, "");
+    option.dataset.search = commandSearchKey(label, link.dataset.pinyin);
     option.id = `command-option-${link.hash.slice(1).replace("/", "-")}`;
     option.setAttribute("role", "option");
     option.setAttribute("aria-selected", "false");
@@ -33,6 +46,9 @@ const commandGroups = [
   commandGroup("command-pages", navMenu.querySelectorAll("a[data-view]")),
   commandGroup("command-create", document.querySelectorAll('#products .page-header a[href="#products/new"], #purchase-orders .page-header a[href="#purchase-orders/new"]')),
 ];
+const recentCommandList = byId("command-recent");
+const recentCommands = [];
+const maxRecentCommands = 3;
 const loginView = byId("login-view");
 const categoryDialog = byId("category-dialog");
 const marketDialog = byId("market-dialog");
@@ -85,7 +101,7 @@ const purchaseSkuDialog = byId("purchase-sku-dialog");
 const purchaseSkuOptions = byId("purchase-sku-options");
 const mcpState = { source: "", token: "", busy: false, failed: false, sequence: 0 };
 const state = {
-  products: [], categories: [], markets: [], rates: [], view: "products",
+  products: [], categories: [], markets: [], rates: [], view: "products", canonicalHash: "#products",
   categoryId: 0, marketId: 0, rateRequest: 0, syncingRates: false, productRequest: 0, productPage: 0,
   productImages: new Map(), selectedProduct: 0, selectedSKU: "", quoteRequest: 0,
 };
@@ -190,6 +206,10 @@ async function request(path, options = {}) {
 
 async function showLogin() {
   closeCommandPalette();
+  recentCommands.length = 0;
+  recentCommandList.replaceChildren();
+  recentCommandList.parentElement.hidden = true;
+  commandSearch.value = "";
   dialogOpenRequest++;
   workspace.hidden = true;
   closeProductEditor();
@@ -265,6 +285,7 @@ function navigate(focusHeading = false) {
   purchaseState.editorRequest++;
   const routedView = productRoute ? "product-editor" : purchaseRoute ? "purchase-editor" : labelRoute ? "sku-labels" : null;
   state.view = routedView || (views.has(hash) && !hash.endsWith("-editor") && hash !== "sku-labels" ? hash : "products");
+  state.canonicalHash = `#${routedView ? hash.split("?", 1)[0] : state.view}`;
   notice();
   if (productRoute) openProductEditor(hash, Number(productRoute[2]) || 0, Boolean(productRoute[1]));
   if (purchaseRoute) openPurchaseEditor(purchaseRoute[1]);
@@ -2014,8 +2035,20 @@ function selectCommand(option) {
 function filterCommands() {
   const terms = normalizeCommandText(commandSearch.value).match(/\S+/g);
   visibleCommands.length = 0;
+  if (!terms) {
+    for (const option of recentCommands) {
+      if (option.dataset.hash === state.canonicalHash) continue;
+      visibleCommands.push(option);
+      if (visibleCommands.length === maxRecentCommands) break;
+    }
+  }
+  const recentCount = visibleCommands.length;
+  recentCommandList.replaceChildren(...visibleCommands);
+  recentCommandList.parentElement.hidden = recentCount === 0;
   for (const { list, options } of commandGroups) {
-    const matches = terms ? options.filter(({ dataset }) => terms.every((term) => dataset.search.includes(term))) : options;
+    let matches = options;
+    if (terms) matches = options.filter(({ dataset }) => terms.every((term) => dataset.search.includes(term)));
+    else if (recentCount) matches = options.filter((option) => option.parentElement !== recentCommandList);
     list.replaceChildren(...matches);
     list.parentElement.hidden = !matches.length;
     visibleCommands.push(...matches);
@@ -2058,7 +2091,14 @@ function closeCommandPalette(restoreFocus = false) {
 
 function executeCommand(option) {
   const hash = option.dataset.hash;
-  const sameRoute = location.hash === hash;
+  const sameRoute = state.canonicalHash === hash;
+  const previous = recentCommands.indexOf(option);
+  if (previous !== 0) {
+    if (previous !== -1) recentCommands.splice(previous, 1);
+    recentCommands.unshift(option);
+    // Keep one spare because the current destination is not suggested.
+    if (recentCommands.length > maxRecentCommands + 1) recentCommands.pop();
+  }
   closeCommandPalette(sameRoute);
   if (!sameRoute) location.hash = hash;
 }
