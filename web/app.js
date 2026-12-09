@@ -124,6 +124,10 @@ function appendSKUCaption(label, code, name) {
   if (name !== code) label.append(` · ${name}`);
 }
 
+function skuOption(sku) {
+  return new Option(sku.name === sku.code ? sku.code : `${sku.code} · ${sku.name}`, sku.code);
+}
+
 function icon(name) {
   const namespace = "http://www.w3.org/2000/svg";
   const element = document.createElementNS(namespace, "svg");
@@ -418,15 +422,72 @@ async function copyMCPField(field) {
   }
 }
 
+function searchCatalog(query, categoryName) {
+  if (!query) return { items: state.products };
+  const terms = query.split(/\s+/);
+  const skuMatches = new Map();
+  const items = state.products.filter((item) => {
+    const name = item.name.toLowerCase();
+    const category = categoryName(item).toLowerCase();
+    const remaining = terms.filter((term) => !name.includes(term) && !category.includes(term));
+    // A product-level match needs no variant choice, unless the query is a SKU code.
+    if (!remaining.length && !item.skus.some((sku) => sku.code.toLowerCase() === query)) return true;
+    const required = remaining.length ? remaining : terms;
+    const matches = item.skus.filter((sku) => {
+      const code = sku.code.toLowerCase();
+      const variant = sku.name.toLowerCase();
+      return required.every((term) => code.includes(term) || variant.includes(term));
+    });
+    if (!matches.length) return false;
+    skuMatches.set(item.id, matches);
+    return true;
+  });
+  return { items, skuMatches };
+}
+
+function catalogSkuChoice(item, matches, query, quote) {
+  const field = node("div", undefined, "catalog-match");
+  field.append(node("small", `匹配 SKU：${matches.length} / ${item.skus.length}`));
+  const choose = (code) => {
+    quote.disabled = !code;
+    quote.dataset.sku = code;
+    quote.setAttribute("aria-label", code ? `查看 ${item.name} ${code} 的定价` : `请先选择 ${item.name} 要定价的 SKU`);
+  };
+  if (matches.length === 1) {
+    const [sku] = matches;
+    const caption = node("span");
+    appendSKUCaption(caption, sku.code, sku.name);
+    field.append(caption);
+    choose(sku.code);
+  } else {
+    const control = node("span", undefined, "select-control");
+    const select = node("select");
+    select.setAttribute("aria-label", `${item.name}：选择要定价的 SKU`);
+    const prompt = new Option("选择要定价的 SKU", "", true, true);
+    prompt.disabled = true;
+    select.add(prompt);
+    for (const sku of matches) {
+      const option = skuOption(sku);
+      select.add(option);
+      if (sku.code.toLowerCase() === query) option.selected = true;
+    }
+    choose(select.value);
+    select.addEventListener("change", () => choose(select.value));
+    control.append(select, icon("chevron-down"));
+    field.append(control);
+  }
+  return field;
+}
+
 function renderProducts() {
-  const search = byId("product-search").value.trim().toLocaleLowerCase();
+  const search = byId("product-search").value.trim().toLowerCase();
   const categoryNames = new Map(state.categories.map((item) => [item.id, item.name]));
   const categoryName = (item) => categoryNames.get(item.categoryId) ?? item.category;
-  const items = state.products.filter((item) => [item.name, categoryName(item), ...item.skus.flatMap((entry) => [entry.code, entry.name])]
-    .some((value) => value.toLocaleLowerCase().includes(search)));
+  const { items, skuMatches } = searchCatalog(search, categoryName);
   byId("metric-products").textContent = numbers.format(state.products.length);
   byId("metric-skus").textContent = numbers.format(state.products.reduce((count, item) => count + item.skus.length, 0));
   byId("metric-markets").textContent = numbers.format(state.markets.length);
+  byId("product-list-label").textContent = search ? "匹配商品" : "全部商品";
   byId("product-count").textContent = `${numbers.format(items.length)} 项`;
   const pages = Math.ceil(items.length / productsPerPage);
   state.productPage = Math.max(0, Math.min(state.productPage, pages - 1));
@@ -449,7 +510,10 @@ function renderProducts() {
     name.append(node("strong", item.name));
     rowHeading(row, name);
     cell(row, categoryName(item) || "—");
-    cell(row, numbers.format(item.skus.length));
+    const quote = button("定价", "quote-product", item.id);
+    quote.setAttribute("aria-label", `查看 ${item.name} 的定价`);
+    const matches = skuMatches?.get(item.id);
+    cell(row, matches ? catalogSkuChoice(item, matches, search, quote) : numbers.format(item.skus.length));
     const updated = node("time", dates.format(item.updatedAt));
     updated.dateTime = new Date(item.updatedAt).toISOString();
     cell(row, updated);
@@ -457,10 +521,8 @@ function renderProducts() {
     const edit = node("a", "编辑", "button text-button");
     edit.href = `#products/${item.id}/edit`;
     const copy = button("复制", "copy-product", item.id);
-    const quote = button("定价", "quote-product", item.id);
     edit.setAttribute("aria-label", `编辑 ${item.name}`);
     copy.setAttribute("aria-label", `复制 ${item.name}`);
-    quote.setAttribute("aria-label", `查看 ${item.name} 的定价`);
     actions.append(edit, copy, quote);
     rows.append(row);
   }
@@ -474,7 +536,7 @@ function renderProducts() {
   empty.hidden = Boolean(items.length);
   empty.classList.toggle("is-searching", Boolean(search));
   byId("products-empty-title").textContent = search ? "没有匹配的商品" : "还没有商品";
-  byId("products-empty-text").textContent = search ? "试试其他名称、分类或 SKU" : "先填写商品资料和箱规，再为每个 SKU 录入采购成本";
+  byId("products-empty-text").textContent = search ? "试试减少关键词，或换个商品名称、分类或 SKU 编码" : "先填写商品资料和箱规，再为每个 SKU 录入采购成本";
   byId("empty-new-product").hidden = Boolean(search);
   byId("clear-product-search").hidden = !search;
 }
@@ -603,9 +665,7 @@ function renderPricing() {
   state.selectedSKU = entry.code;
   quoteProduct.replaceChildren(...state.products.map((product) => new Option(product.name, product.id)));
   quoteProduct.value = item.id;
-  quoteSKU.replaceChildren(...item.skus.map((candidate) => new Option(
-    candidate.name === candidate.code ? candidate.code : `${candidate.code} · ${candidate.name}`, candidate.code,
-  )));
+  quoteSKU.replaceChildren(...item.skus.map(skuOption));
   quoteSKU.value = entry.code;
   loadQuotes(item.id, entry.code);
 }
@@ -701,9 +761,7 @@ function renderLineSKUs(line, selectSingle = false) {
   const select = line.querySelector('[name="skuCode"]');
   replaceSelectOptions(select, [
     new Option(item ? "选择 SKU" : "先选择商品", ""),
-    ...(item?.skus || []).map((sku) => new Option(
-      sku.name === sku.code ? sku.code : `${sku.code} · ${sku.name}`, sku.code,
-    )),
+    ...(item?.skus || []).map(skuOption),
   ]);
   select.disabled = !item;
   if (selectSingle && item?.skus.length === 1) select.value = item.skus[0].code;
@@ -1211,8 +1269,7 @@ async function openSKULabels(id) {
       return;
     }
     skuLabelProduct = item;
-    skuLabelSelection.replaceChildren(new Option(`全部 SKU（${item.skus.length}）`, ""), ...item.skus.map((sku) =>
-      new Option(sku.code === sku.name ? sku.code : `${sku.code} · ${sku.name}`, sku.code)));
+    skuLabelSelection.replaceChildren(new Option(`全部 SKU（${item.skus.length}）`, ""), ...item.skus.map(skuOption));
     byId("sku-label-controls").hidden = false;
     renderSKULabels();
   } catch (error) {
@@ -2193,7 +2250,7 @@ document.addEventListener("click", (event) => {
     case "edit-rate": openDialog(rateDialog, prepareRate, state.rates.find((rate) => rate.currency === target.dataset.id)); break;
     case "quote-product":
       state.selectedProduct = id;
-      state.selectedSKU = "";
+      state.selectedSKU = target.dataset.sku ?? "";
       location.hash = "pricing";
       break;
   }

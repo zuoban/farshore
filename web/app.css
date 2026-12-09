@@ -177,6 +177,9 @@ td .button { min-height: var(--row-action-height); padding: 4px 8px; }
 .row-heading { min-width: 112px; font-weight: 600; overflow-wrap: anywhere; }
 .row-heading .muted { font-weight: 400; }
 .product-name { display: flex; align-items: center; gap: 12px; }
+.catalog-match { display: inline-grid; gap: 4px; max-width: 15rem; text-align: start; white-space: normal; overflow-wrap: anywhere; }
+.catalog-match > small { color: var(--muted); font-size: 12px; }
+.catalog-match .select-control { width: clamp(9rem, 18vw, 15rem); max-width: 100%; margin: 0; }
 .thumbnail { display: grid; place-items: center; width: 40px; height: 40px; flex: 0 0 40px; object-fit: contain; background: var(--raised); color: var(--muted); border-radius: var(--radius); }
 .ledger-code, .currency-code, [data-sku="code"], input[name="currency"], .purchase-total small, .price-value small { font-family: var(--mono); }
 .currency-code { font-size: 14px; }
@@ -759,6 +762,9 @@ body:has(.sku-dragging), #sku-table:has(.sku-dragging) .sku-sort-handle { cursor
   .table-wrap tbody .numeric { text-align: end; }
   .table-wrap tbody .row-actions { text-align: right; }
   .table-label { display: block; margin-bottom: 4px; color: var(--muted); font-size: 12px; font-weight: 400; }
+  #product-rows td:has(.catalog-match) { grid-column: 1 / -1; grid-row: 3; text-align: start; }
+  #product-rows .catalog-match, #product-rows .catalog-match .select-control { width: 100%; max-width: none; }
+  #product-rows td:has(.catalog-match) > .table-label { display: none; }
   #quote-rows td:has(.price-value) { grid-column: 1 / -1; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
   .price-value { font-size: 22px; }
 }
