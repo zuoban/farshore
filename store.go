@@ -77,6 +77,11 @@ CREATE TABLE IF NOT EXISTS mcp_credentials (
 	id INTEGER PRIMARY KEY CHECK (id = 1),
 	token_digest BLOB NOT NULL CHECK (length(token_digest) = 32)
 );
+CREATE TABLE IF NOT EXISTS shipping_marks (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	name TEXT NOT NULL UNIQUE,
+	text TEXT NOT NULL
+);
 ` + marketSchema + skuSchema + purchaseOrderSchema
 
 const skuImagePosition = -2
@@ -85,6 +90,7 @@ var errInvalidImages = errors.New("图片不属于当前商品或已被移除，
 var errMissingExchangeRate = errors.New("请先在「汇率」页面添加该币种")
 var errMissingCategory = errors.New("分类不存在，请在「商品分类」中确认后重试")
 var errDuplicateCategory = errors.New("该分类名称已存在")
+var errDuplicateShippingMark = errors.New("该唛头名称已存在")
 var errCategoryInUse = errors.New("请先为关联商品更换或清除分类，再删除此分类")
 var errProductConflict = errors.New("服务器上的商品已更新，请检查最新版本")
 
@@ -141,6 +147,7 @@ func initializeStore(db *sql.DB) error {
 	if _, err := tx.Exec(schema); err != nil {
 		return err
 	}
+	var legacyShippingMark, purchasePacking bool
 	var marketFreight, marketDiscount, marketFixedFeeCNY, legacyMarketRate, legacyAutoRate, legacyProductFreight, productLogistics, legacySKUs, legacyCategory, productRevision, purchaseProductID bool
 	if err := tx.QueryRow(`SELECT
 		EXISTS(SELECT 1 FROM pragma_table_info('markets') WHERE name = 'freight_rate'),
@@ -153,9 +160,18 @@ func initializeStore(db *sql.DB) error {
 		EXISTS(SELECT 1 FROM pragma_table_info('skus') WHERE name = 'variant'),
 		EXISTS(SELECT 1 FROM pragma_table_info('products') WHERE name = 'category'),
 		EXISTS(SELECT 1 FROM pragma_table_info('products') WHERE name = 'revision'),
-		EXISTS(SELECT 1 FROM pragma_table_info('purchase_order_lines') WHERE name = 'product_id')`).
-		Scan(&marketFreight, &marketDiscount, &marketFixedFeeCNY, &legacyMarketRate, &legacyAutoRate, &legacyProductFreight, &productLogistics, &legacySKUs, &legacyCategory, &productRevision, &purchaseProductID); err != nil {
+		EXISTS(SELECT 1 FROM pragma_table_info('purchase_order_lines') WHERE name = 'product_id'),
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'shipping_mark'),
+		EXISTS(SELECT 1 FROM pragma_table_info('purchase_order_lines') WHERE name = 'units_per_carton')`).
+		Scan(&marketFreight, &marketDiscount, &marketFixedFeeCNY, &legacyMarketRate, &legacyAutoRate, &legacyProductFreight, &productLogistics, &legacySKUs, &legacyCategory, &productRevision, &purchaseProductID, &legacyShippingMark, &purchasePacking); err != nil {
 		return err
+	}
+	if legacyShippingMark {
+		if _, err := tx.Exec(`INSERT INTO shipping_marks(name, text)
+			SELECT '原有唛头', text FROM shipping_mark WHERE text <> '';
+			DROP TABLE shipping_mark;`); err != nil {
+			return err
+		}
 	}
 	if !purchaseProductID {
 		if _, err := tx.Exec(`ALTER TABLE purchase_order_lines ADD COLUMN product_id INTEGER`); err != nil {
@@ -225,6 +241,17 @@ func initializeStore(db *sql.DB) error {
 	}
 	if !productRevision {
 		if _, err := tx.Exec(`ALTER TABLE products ADD COLUMN revision INTEGER NOT NULL DEFAULT 1`); err != nil {
+			return err
+		}
+	}
+	if !purchasePacking {
+		if _, err := tx.Exec(`ALTER TABLE purchase_order_lines ADD COLUMN units_per_carton INTEGER NOT NULL DEFAULT 0;
+			UPDATE purchase_order_lines AS line SET units_per_carton=COALESCE((
+				SELECT MAX(` + skuUnitsPerCartonSQL + `) FROM skus s JOIN products p ON p.id=s.product_id
+				WHERE s.code=line.sku_code AND (p.id=line.product_id OR
+					(line.product_id IS NULL AND p.name=line.product_name AND s.name=line.sku_name))
+				HAVING COUNT(*)=1
+			), 0);`); err != nil {
 			return err
 		}
 	}
@@ -350,10 +377,13 @@ func (data *store) products(ctx context.Context, id int64) ([]product, error) {
 	return items, tx.Commit()
 }
 
+const skuUnitsPerCartonSQL = `COALESCE(json_extract(s.overrides, '$.unitsPerCarton'), json_extract(p.logistics, '$.unitsPerCarton'), 0)`
+
 type skuListItem struct {
-	Code string  `json:"code"`
-	Name string  `json:"name"`
-	Cost float64 `json:"cost"`
+	Code           string  `json:"code"`
+	Name           string  `json:"name"`
+	Cost           float64 `json:"cost"`
+	UnitsPerCarton int     `json:"unitsPerCarton"`
 }
 
 type productListItem struct {
@@ -369,7 +399,8 @@ type productListItem struct {
 func (data *store) productList(ctx context.Context) ([]productListItem, error) {
 	rows, err := data.db.QueryContext(ctx, `SELECT p.id, p.name, COALESCE(p.category_id, 0), COALESCE(c.name, ''), p.updated_at,
 		COALESCE((SELECT id FROM images WHERE product_id=p.id AND position >= 0), 0),
-		(SELECT json_group_array(json_object('code', code, 'name', name, 'cost', cost) ORDER BY position) FROM skus WHERE product_id=p.id)
+		(SELECT json_group_array(json_object('code', s.code, 'name', s.name, 'cost', s.cost,
+			'unitsPerCarton', `+skuUnitsPerCartonSQL+`) ORDER BY s.position) FROM skus s WHERE s.product_id=p.id)
 		FROM products p LEFT JOIN categories c ON c.id=p.category_id ORDER BY p.updated_at DESC, p.id DESC`)
 	if err != nil {
 		return nil, err
@@ -673,6 +704,37 @@ func saveImage(ctx context.Context, tx *sql.Tx, productID int64, position int, f
 		return 0, err
 	}
 	return result.LastInsertId()
+}
+
+func (data *store) shippingMarks(ctx context.Context) ([]shippingMark, error) {
+	rows, err := data.db.QueryContext(ctx, `SELECT id, name, text FROM shipping_marks ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]shippingMark, 0)
+	for rows.Next() {
+		var item shippingMark
+		if err := rows.Scan(&item.ID, &item.Name, &item.Text); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (data *store) saveShippingMark(ctx context.Context, item *shippingMark) error {
+	var err error
+	if item.ID == 0 {
+		err = data.db.QueryRowContext(ctx, `INSERT INTO shipping_marks(name, text) VALUES (?, ?) RETURNING id`, item.Name, item.Text).Scan(&item.ID)
+	} else {
+		err = changed(data.db.ExecContext(ctx, `UPDATE shipping_marks SET name=?, text=? WHERE id=?`, item.Name, item.Text, item.ID))
+	}
+	var constraint *sqlite.Error
+	if errors.As(err, &constraint) && constraint.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE {
+		return errDuplicateShippingMark
+	}
+	return err
 }
 
 func (data *store) categories(ctx context.Context) ([]category, error) {

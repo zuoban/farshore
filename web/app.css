@@ -268,7 +268,7 @@ td .button { min-height: var(--row-action-height); padding: 4px 8px; }
 
 .purchase-filters, .purchase-info, .purchase-catalog { display: grid; gap: 12px 16px; }
 .purchase-filters { grid-template-columns: minmax(170px, 1fr) repeat(2, minmax(135px, .55fr)) auto; align-items: end; padding: 16px 24px; }
-.purchase-info { grid-template-columns: minmax(135px, .55fr) minmax(0, 1fr); margin-top: 12px; }
+.purchase-info { grid-template-columns: minmax(135px, .7fr) repeat(2, minmax(0, 1fr)); margin-top: 12px; }
 .purchase-notes { grid-column: 1 / -1; }
 .purchase-status { padding: 16px 24px; border-top: 1px solid var(--line); }
 .purchase-status a { text-decoration: underline; }
@@ -311,6 +311,8 @@ td .button { min-height: var(--row-action-height); padding: 4px 8px; }
 :is(.purchase-line, .profit-line) label:has(> input[type="number"]),
 :is(.purchase-line, .profit-line) input[type="number"] { text-align: end; }
 .purchase-subtotal span, .purchase-total small { color: var(--muted); font-size: 12px; }
+.purchase-quantity { align-self: start; text-align: end; }
+.purchase-quantity small { white-space: normal; font-variant-numeric: tabular-nums; }
 .purchase-subtotal strong, .purchase-total strong { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .purchase-total {
   display: flex;
@@ -324,6 +326,7 @@ td .button { min-height: var(--row-action-height); padding: 4px 8px; }
   background: var(--raised);
 }
 .purchase-total span { margin-right: 8px; }
+.purchase-total #purchase-cartons { margin-inline-end: auto; }
 .purchase-total strong { font-size: 22px; }
 
 @media (max-width: 960px) {
@@ -649,6 +652,8 @@ body:has(.sku-dragging), #sku-table:has(.sku-dragging) .sku-sort-handle { cursor
 .dimensions .fields { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 8px; background: var(--raised); border-radius: var(--radius); }
 .dimensions input { padding-inline: 8px; border-radius: 4px; }
 .dimensions legend { margin-bottom: 4px; color: var(--text); font-size: 13px; }
+
+.shipping-mark-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; font-family: var(--mono); }
 
 .mcp-layout {
   display: grid;

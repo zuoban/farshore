@@ -314,3 +314,65 @@ func TestMigrateSingleCover(t *testing.T) {
 		t.Fatalf("expected archived gallery image after saving: %q, %v", archived, err)
 	}
 }
+
+func TestMigrateShippingMark(t *testing.T) {
+	for _, tc := range []struct{ name, text string }{
+		{"configured", "  MANILA / 菲律宾\nC/NO. 1–8  "},
+		{"cleared", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "legacy.sqlite"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { db.Close() })
+			if _, err := db.Exec(`CREATE TABLE shipping_mark (id INTEGER PRIMARY KEY CHECK (id = 1), text TEXT NOT NULL);
+				INSERT INTO shipping_mark VALUES (1, ?)`, tc.text); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if err := initializeStore(db); err != nil {
+					t.Fatal(err)
+				}
+			}
+			items, err := (&store{db: db}).shippingMarks(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.text == "" {
+				if len(items) != 0 {
+					t.Fatalf("cleared legacy text created marks: %+v", items)
+				}
+			} else if len(items) != 1 || items[0].Name != "原有唛头" || items[0].Text != tc.text {
+				t.Fatalf("legacy shipping mark not preserved: %+v", items)
+			}
+		})
+	}
+}
+
+func TestShippingMarksIndependentEdits(t *testing.T) {
+	data, err := openStore(filepath.Join(t.TempDir(), "marks.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { data.db.Close() })
+	ph := shippingMark{Name: "菲律宾唛头", Text: "MANILA\nC/NO. 1–8"}
+	th := shippingMark{Name: "泰国唛头", Text: "BANGKOK"}
+	for _, item := range []*shippingMark{&ph, &th} {
+		if err := data.saveShippingMark(t.Context(), item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	th.Name, th.Text = "泰国海运唛头", "  BANGKOK\nC/NO. 3  "
+	if err := data.saveShippingMark(t.Context(), &th); err != nil {
+		t.Fatal(err)
+	}
+	conflict := shippingMark{ID: th.ID, Name: ph.Name, Text: "不应保存"}
+	if err := data.saveShippingMark(t.Context(), &conflict); err != errDuplicateShippingMark {
+		t.Fatalf("duplicate rename: got %v, want name conflict", err)
+	}
+	items, err := data.shippingMarks(t.Context())
+	if err != nil || len(items) != 2 || items[0] != ph || items[1] != th {
+		t.Fatalf("independent marks after edits: %+v, %v", items, err)
+	}
+}

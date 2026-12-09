@@ -104,7 +104,7 @@ func TestPurchaseOrderGroupsProductsInDetailsAndExcel(t *testing.T) {
 	}
 	defer book.Close()
 	rows, err := book.GetRows(purchaseLabelSheet)
-	if err != nil || len(rows) != 4 || rows[1][3] != "A-S" || rows[2][3] != "A-L" || rows[3][3] != longCode || rows[3][1] != longName {
+	if err != nil || len(rows) != 5 || rows[1][3] != "A-S" || rows[2][3] != "A-L" || rows[3][3] != longCode || rows[3][1] != longName || rows[4][8] != "6" {
 		t.Fatalf("incorrect grouped workbook rows: %v (%v)", rows, err)
 	}
 
@@ -356,7 +356,7 @@ func TestPurchaseOrderHistory(t *testing.T) {
 	book = readWorkbook(order.ID)
 	checkImage(book, "C2", original)
 	rows, err := book.GetRows(purchaseLabelSheet)
-	if err != nil || len(rows) != 2 || strings.Join(rows[1], "|") != "收纳盒|小号||BOX-S|4" {
+	if err != nil || len(rows) != 3 || strings.Join(rows[1], "|") != "收纳盒|小号||BOX-S|4|||20|1" || rows[2][8] != "1" {
 		t.Fatalf("incorrect worksheet values: %v (%v)", rows, err)
 	}
 }

@@ -89,6 +89,12 @@ func (item *category) validate() error {
 	return nil
 }
 
+type shippingMark struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	Text string `json:"text"`
+}
+
 type product struct {
 	ID          int64     `json:"id"`
 	Name        string    `json:"name"`

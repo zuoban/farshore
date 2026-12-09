@@ -120,27 +120,25 @@ type purchaseCaptionLine struct {
 	bounds fixed.Rectangle26_6
 }
 
-func encodePurchaseLabel(code, name string) ([]byte, error) {
-	// Render at one pixel per module, including the QR quiet zone.
-	qr, err := drawSKUQR(code, 1)
-	if err != nil {
-		return nil, err
-	}
+func renderPurchaseLabel(qr *image.Paletted, code, name string) (*image.Gray, error) {
 	for size := 30; size >= 14; size -= 2 {
 		label, err := composePurchaseLabel(qr, code, name, size)
 		if err != nil {
 			return nil, err
 		}
-		if label == nil {
-			continue
+		if label != nil {
+			return label, nil
 		}
-		var result bytes.Buffer
-		if err := png.Encode(&result, label); err != nil {
-			return nil, err
-		}
-		return result.Bytes(), nil
 	}
 	return nil, errors.New("SKU 编码和名称无法放入标签图片")
+}
+
+func encodeLabelPNG(img *image.Gray) ([]byte, error) {
+	var result bytes.Buffer
+	if err := png.Encode(&result, img); err != nil {
+		return nil, err
+	}
+	return result.Bytes(), nil
 }
 
 func composePurchaseLabel(qr *image.Paletted, code, name string, size int) (*image.Gray, error) {
@@ -155,8 +153,9 @@ func composePurchaseLabel(qr *image.Paletted, code, name string, size int) (*ima
 	}
 	defer nameFace.Close()
 
-	codeLines, codeHeight := measurePurchaseCaption(codeFace, code)
-	nameLines, nameHeight := measurePurchaseCaption(nameFace, name)
+	const width = purchaseLabelPixels - 2*purchaseLabelTextMargin
+	codeLines, codeHeight := measurePurchaseCaption(codeFace, code, width, purchaseCaptionGap)
+	nameLines, nameHeight := measurePurchaseCaption(nameFace, name, width, purchaseCaptionGap)
 	captionHeight := codeHeight + purchaseLabelNameGap + nameHeight
 	qrBudget := purchaseLabelPixels - purchaseLabelBottomMargin - purchaseLabelQRTextGap - captionHeight
 	if qrBudget < 256 {
@@ -166,22 +165,25 @@ func composePurchaseLabel(qr *image.Paletted, code, name string, size int) (*ima
 	modules := qr.Bounds().Dx()
 	qrSize := (qrBudget / modules) * modules
 	qrTop := min(4, (qrBudget-qrSize)/2)
-	qrLeft := (purchaseLabelPixels - qrSize) / 2
-	qrTarget := image.Rect(qrLeft, qrTop, qrLeft+qrSize, qrTop+qrSize)
 	label := image.NewGray(image.Rect(0, 0, purchaseLabelPixels, purchaseLabelPixels))
 	draw.Draw(label, label.Bounds(), image.White, image.Point{}, draw.Src)
-	draw.NearestNeighbor.Scale(label, qrTarget, qr, qr.Bounds(), draw.Src, nil)
-
-	captionTop := qrTarget.Max.Y + purchaseLabelQRTextGap
-	drawPurchaseCaption(label, captionTop, codeFace, codeLines)
-	drawPurchaseCaption(label, captionTop+codeHeight+purchaseLabelNameGap, nameFace, nameLines)
+	drawLabelQR(label, qr, qrTop, qrSize)
+	captionTop := qrTop + qrSize + purchaseLabelQRTextGap
+	drawPurchaseCaption(label, captionTop, codeFace, codeLines, purchaseCaptionGap)
+	drawPurchaseCaption(label, captionTop+codeHeight+purchaseLabelNameGap, nameFace, nameLines, purchaseCaptionGap)
 	return label, nil
 }
 
-func measurePurchaseCaption(face font.Face, value string) ([]purchaseCaptionLine, int) {
-	textLines := wrapPurchaseLabelText(face, value, fixed.I(purchaseLabelPixels-2*purchaseLabelTextMargin))
+func drawLabelQR(dst *image.Gray, qr *image.Paletted, top, size int) {
+	left := (dst.Bounds().Dx() - size) / 2
+	target := image.Rect(left, top, left+size, top+size)
+	draw.NearestNeighbor.Scale(dst, target, qr, qr.Bounds(), draw.Src, nil)
+}
+
+func measurePurchaseCaption(face font.Face, value string, width, gap int) ([]purchaseCaptionLine, int) {
+	textLines := wrapPurchaseLabelText(face, value, fixed.I(width))
 	lines := make([]purchaseCaptionLine, 0, len(textLines))
-	height := purchaseCaptionGap * (len(textLines) - 1)
+	height := gap * (len(textLines) - 1)
 	for _, text := range textLines {
 		bounds, _ := font.BoundString(face, text)
 		lines = append(lines, purchaseCaptionLine{text: text, bounds: bounds})
@@ -190,27 +192,59 @@ func measurePurchaseCaption(face font.Face, value string) ([]purchaseCaptionLine
 	return lines, height
 }
 
-func drawPurchaseCaption(label *image.Gray, top int, face font.Face, lines []purchaseCaptionLine) {
+func drawPurchaseCaption(label *image.Gray, top int, face font.Face, lines []purchaseCaptionLine, gap int) {
 	drawer := font.Drawer{Dst: label, Src: image.Black, Face: face}
 	for _, line := range lines {
 		bounds := line.bounds
-		x := (fixed.I(purchaseLabelPixels) - bounds.Max.X - bounds.Min.X) / 2
+		x := (fixed.I(label.Bounds().Dx()) - bounds.Max.X - bounds.Min.X) / 2
 		baseline := top - bounds.Min.Y.Floor()
 		drawer.Dot = fixed.Point26_6{X: x, Y: fixed.I(baseline)}
 		drawer.DrawString(line.text)
-		top = baseline + bounds.Max.Y.Ceil() + purchaseCaptionGap
+		top = baseline + bounds.Max.Y.Ceil() + gap
 	}
 }
 
 func wrapPurchaseLabelText(face font.Face, value string, maxWidth fixed.Int26_6) []string {
-	text := []rune(strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ", "\t", " ").Replace(value))
+	text := strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ", "\t", " ").Replace(value)
 	var lines []string
-	start := 0
-	for index := range text {
-		if index > start && font.MeasureString(face, string(text[start:index+1])) > maxWidth {
-			lines = append(lines, string(text[start:index]))
-			start = index
+	for {
+		line, rest := splitLabelLine(face, text, maxWidth, false)
+		lines = append(lines, line)
+		if rest == "" {
+			return lines
+		}
+		text = rest
+	}
+}
+
+// Return the longest fitting prefix. On shipping marks prefer a whole word;
+// SKU identifiers still wrap at rune boundaries without changing any characters.
+func splitLabelLine(face font.Face, text string, limit fixed.Int26_6, preferWords bool) (string, string) {
+	var width fixed.Int26_6
+	var prev rune
+	lastSpace := 0
+	hasWord := false
+	for i, r := range text {
+		advance, _ := face.GlyphAdvance(r)
+		if i > 0 {
+			kern := face.Kern(prev, r)
+			if width+kern+advance > limit {
+				if lastSpace > 0 {
+					i = lastSpace
+				}
+				return text[:i], text[i:]
+			}
+			width += kern
+		}
+		width += advance
+		prev = r
+		if preferWords {
+			if r != ' ' {
+				hasWord = true
+			} else if hasWord {
+				lastSpace = i + 1
+			}
 		}
 	}
-	return append(lines, string(text[start:]))
+	return text, ""
 }

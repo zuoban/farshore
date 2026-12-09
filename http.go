@@ -70,6 +70,10 @@ func newRouter(data *store, gate *access, rates *exchangeRates, mcpToken string,
 	private.GET("/exchange-rates", data.listExchangeRates)
 	private.PUT("/exchange-rates/:currency", data.writeExchangeRate)
 	private.POST("/exchange-rates/sync", rates.syncExchangeRates)
+	private.GET("/shipping-marks", data.listShippingMarks)
+	private.POST("/shipping-marks", data.writeShippingMark)
+	private.PUT("/shipping-marks/:id", data.writeShippingMark)
+	private.DELETE("/shipping-marks/:id", data.deleteShippingMark)
 	registerMCP(router, private, data, rates, mcpToken)
 	return router, nil
 }
@@ -449,6 +453,61 @@ func (data *store) productQuotes(ctx *gin.Context) {
 		return
 	}
 	ctx.JSON(http.StatusOK, result)
+}
+
+func (data *store) listShippingMarks(ctx *gin.Context) {
+	items, err := data.shippingMarks(ctx.Request.Context())
+	if err != nil {
+		storageError(ctx, err)
+		return
+	}
+	ctx.JSON(http.StatusOK, items)
+}
+
+func (data *store) writeShippingMark(ctx *gin.Context) {
+	id, ok := writeID(ctx)
+	if !ok {
+		return
+	}
+	var input struct {
+		Name string  `json:"name"`
+		Text *string `json:"text"`
+	}
+	if err := readJSON(ctx, &input); err != nil {
+		badRequest(ctx, err)
+		return
+	}
+	input.Name = strings.TrimSpace(input.Name)
+	if input.Name == "" || !fits(input.Name, 80) {
+		badRequest(ctx, errors.New("请输入有效的唛头名称（最多 80 字）"))
+		return
+	}
+	if input.Text == nil {
+		badRequest(ctx, errors.New("请提供唛头文本"))
+		return
+	}
+	item := shippingMark{ID: id, Name: input.Name, Text: *input.Text}
+	if err := data.saveShippingMark(ctx.Request.Context(), &item); err != nil {
+		if errors.Is(err, errDuplicateShippingMark) {
+			ctx.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			return
+		}
+		storageError(ctx, err)
+		return
+	}
+	ctx.JSON(writeStatus(id), item)
+}
+
+func (data *store) deleteShippingMark(ctx *gin.Context) {
+	id, ok := writeID(ctx)
+	if !ok {
+		return
+	}
+	if err := changed(data.db.ExecContext(ctx.Request.Context(), `DELETE FROM shipping_marks WHERE id=?`, id)); err != nil {
+		storageError(ctx, err)
+		return
+	}
+	ctx.Status(http.StatusNoContent)
 }
 
 func readJSON(ctx *gin.Context, target any) error {

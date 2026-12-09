@@ -22,6 +22,12 @@ CREATE TABLE IF NOT EXISTS purchase_orders (
 	revision INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS purchase_orders_by_date ON purchase_orders(purchase_date DESC, id DESC);
+CREATE TABLE IF NOT EXISTS purchase_order_marks (
+	order_id INTEGER PRIMARY KEY REFERENCES purchase_orders(id) ON DELETE CASCADE,
+	mark_id INTEGER NOT NULL,
+	name TEXT NOT NULL,
+	text TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS purchase_order_lines (
 	order_id INTEGER NOT NULL REFERENCES purchase_orders(id) ON DELETE CASCADE,
 	line_number INTEGER NOT NULL,
@@ -30,6 +36,7 @@ CREATE TABLE IF NOT EXISTS purchase_order_lines (
 	sku_code TEXT NOT NULL,
 	sku_name TEXT NOT NULL,
 	quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 1000000),
+	units_per_carton INTEGER NOT NULL DEFAULT 0,
 	unit_price_10000 INTEGER NOT NULL CHECK (unit_price_10000 BETWEEN 0 AND 1000000000000),
 	PRIMARY KEY (order_id, line_number)
 );
@@ -53,6 +60,7 @@ const (
 var (
 	errPurchaseConflict = errors.New("采购单已在其他窗口更新，请打开最新版本后再编辑")
 	errPurchaseLine     = errors.New("请检查采购明细")
+	errPurchaseMark     = errors.New("所选唛头已不存在，请重新选择")
 )
 
 type purchaseOrderSummary struct {
@@ -65,9 +73,10 @@ type purchaseOrderSummary struct {
 
 type purchaseOrder struct {
 	purchaseOrderSummary
-	Notes    string         `json:"notes"`
-	Revision int64          `json:"revision"`
-	Lines    []purchaseLine `json:"lines"`
+	Notes        string         `json:"notes"`
+	ShippingMark *shippingMark  `json:"shippingMark,omitempty"`
+	Revision     int64          `json:"revision"`
+	Lines        []purchaseLine `json:"lines"`
 }
 
 type purchaseLine struct {
@@ -77,6 +86,8 @@ type purchaseLine struct {
 	SKUCode        string `json:"skuCode"`
 	SKUName        string `json:"skuName"`
 	Quantity       int64  `json:"quantity"`
+	UnitsPerCarton int64  `json:"unitsPerCarton"`
+	CartonCount    int64  `json:"cartonCount,omitempty"`
 	UnitPrice10000 int64  `json:"unitPrice10000"`
 }
 
@@ -85,11 +96,12 @@ func (line purchaseLine) subtotalCents() int64 {
 }
 
 type purchaseOrderInput struct {
-	Date     string              `json:"date"`
-	Supplier string              `json:"supplier"`
-	Notes    string              `json:"notes"`
-	Revision int64               `json:"revision"`
-	Lines    []purchaseLineInput `json:"lines"`
+	Date           string              `json:"date"`
+	Supplier       string              `json:"supplier"`
+	Notes          string              `json:"notes"`
+	ShippingMarkID *int64              `json:"shippingMarkId,omitempty"` // Omitted: keep snapshot. Zero: remove.
+	Revision       int64               `json:"revision"`
+	Lines          []purchaseLineInput `json:"lines"`
 }
 
 type purchaseLineInput struct {
@@ -223,16 +235,25 @@ func readPurchaseLineImage(ctx context.Context, tx *sql.Tx, id int64, line int) 
 func readPurchaseOrder(ctx context.Context, tx *sql.Tx, id int64) (purchaseOrder, error) {
 	var item purchaseOrder
 	item.ID = id
-	err := tx.QueryRowContext(ctx, `SELECT purchase_date, supplier, notes, revision FROM purchase_orders WHERE id=?`, id).
-		Scan(&item.Date, &item.Supplier, &item.Notes, &item.Revision)
+	var mark shippingMark
+	err := tx.QueryRowContext(ctx, `SELECT p.purchase_date, p.supplier, p.notes, p.revision,
+		COALESCE(m.mark_id, 0), COALESCE(m.name, ''), COALESCE(m.text, '')
+		FROM purchase_orders p LEFT JOIN purchase_order_marks m ON m.order_id=p.id WHERE p.id=?`, id).
+		Scan(&item.Date, &item.Supplier, &item.Notes, &item.Revision, &mark.ID, &mark.Name, &mark.Text)
 	if err != nil {
 		return item, err
 	}
-	err = eachRow(ctx, tx, `SELECT line_number, COALESCE(product_id, 0), product_name, sku_code, sku_name, quantity, unit_price_10000
+	if mark.ID != 0 {
+		item.ShippingMark = &mark
+	}
+	err = eachRow(ctx, tx, `SELECT line_number, COALESCE(product_id, 0), product_name, sku_code, sku_name, quantity, unit_price_10000, units_per_carton
 		FROM purchase_order_lines WHERE order_id=? ORDER BY line_number`, []any{id}, func(row *sql.Rows) error {
 		var line purchaseLine
-		if err := row.Scan(&line.Number, &line.ProductID, &line.ProductName, &line.SKUCode, &line.SKUName, &line.Quantity, &line.UnitPrice10000); err != nil {
+		if err := row.Scan(&line.Number, &line.ProductID, &line.ProductName, &line.SKUCode, &line.SKUName, &line.Quantity, &line.UnitPrice10000, &line.UnitsPerCarton); err != nil {
 			return err
+		}
+		if line.UnitsPerCarton > 0 {
+			line.CartonCount = (line.Quantity + line.UnitsPerCarton - 1) / line.UnitsPerCarton
 		}
 		item.Lines = append(item.Lines, line)
 		item.TotalCents += line.subtotalCents()
@@ -305,7 +326,7 @@ func (data *store) writePurchaseOrder(ctx *gin.Context) {
 	switch {
 	case errors.Is(err, errPurchaseConflict):
 		ctx.JSON(http.StatusConflict, gin.H{"error": err.Error()})
-	case errors.Is(err, errPurchaseLine):
+	case errors.Is(err, errPurchaseLine), errors.Is(err, errPurchaseMark):
 		badRequest(ctx, err)
 	case err != nil:
 		storageError(ctx, err)
@@ -399,6 +420,21 @@ func (data *store) savePurchaseOrder(ctx context.Context, id int64, input purcha
 	if err != nil {
 		return 0, err
 	}
+	if selected := input.ShippingMarkID; selected != nil {
+		if *selected == 0 {
+			_, err = tx.ExecContext(ctx, `DELETE FROM purchase_order_marks WHERE order_id=?`, id)
+		} else {
+			err = changed(tx.ExecContext(ctx, `INSERT INTO purchase_order_marks(order_id, mark_id, name, text)
+				SELECT ?, id, name, text FROM shipping_marks WHERE id=?
+				ON CONFLICT(order_id) DO UPDATE SET mark_id=excluded.mark_id, name=excluded.name, text=excluded.text`, id, *selected))
+			if errors.Is(err, sql.ErrNoRows) {
+				return 0, errPurchaseMark
+			}
+		}
+		if err != nil {
+			return 0, err
+		}
+	}
 	if len(previous) > 0 {
 		// Temporarily move old rows aside so edits and reordering preserve their image snapshots.
 		if _, err := tx.ExecContext(ctx, `UPDATE purchase_order_lines SET line_number=-line_number WHERE order_id=?`, id); err != nil {
@@ -415,8 +451,8 @@ func (data *store) savePurchaseOrder(ctx context.Context, id int64, input purcha
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO purchase_order_lines
-			(order_id, line_number, product_id, product_name, sku_code, sku_name, quantity, unit_price_10000) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, index+1, line.ProductID, line.ProductName, line.SKUCode, line.SKUName, line.Quantity, line.UnitPrice10000); err != nil {
+			(order_id, line_number, product_id, product_name, sku_code, sku_name, quantity, unit_price_10000, units_per_carton) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, index+1, line.ProductID, line.ProductName, line.SKUCode, line.SKUName, line.Quantity, line.UnitPrice10000, line.UnitsPerCarton); err != nil {
 			return 0, err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO purchase_line_images(order_id, line_number, media_type, content)
@@ -441,8 +477,8 @@ func purchaseLineSnapshot(ctx context.Context, tx *sql.Tx, entry purchaseLineInp
 		if !exists {
 			return line, sql.ErrNoRows
 		}
-	} else if err := tx.QueryRowContext(ctx, `SELECT p.id, p.name, s.code, s.name FROM skus s JOIN products p ON p.id=s.product_id
-		WHERE s.product_id=? AND s.code=?`, entry.ProductID, entry.SKUCode).Scan(&line.ProductID, &line.ProductName, &line.SKUCode, &line.SKUName); err != nil {
+	} else if err := tx.QueryRowContext(ctx, `SELECT p.id, p.name, s.code, s.name, `+skuUnitsPerCartonSQL+` FROM skus s JOIN products p ON p.id=s.product_id
+		WHERE s.product_id=? AND s.code=?`, entry.ProductID, entry.SKUCode).Scan(&line.ProductID, &line.ProductName, &line.SKUCode, &line.SKUName, &line.UnitsPerCarton); err != nil {
 		return line, err
 	}
 	line.Quantity = entry.Quantity

@@ -62,6 +62,7 @@
         <a href="#order-profit" data-view="order-profit" data-pinyin="ding dan li run"><svg class="icon" aria-hidden="true"><use href="#icon-calculator"/></svg>订单利润</a>
         <a href="#markets" data-view="markets" data-pinyin="shi chang yu ping tai"><svg class="icon" aria-hidden="true"><use href="#icon-globe"/></svg>市场与平台</a>
         <a href="#rates" data-view="rates" data-pinyin="hui lü"><svg class="icon" aria-hidden="true"><use href="#icon-rates"/></svg>汇率</a>
+        <a href="#shipping-mark" data-view="shipping-mark" data-pinyin="mai tou pei zhi"><svg class="icon" aria-hidden="true"><use href="#icon-tag"/></svg>唛头配置</a>
         <a href="#mcp" data-view="mcp" data-pinyin="m c p pei zhi"><svg class="icon" aria-hidden="true"><use href="#icon-connect"/></svg>MCP 配置</a>
         <button id="logout" class="button sidebar-action" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#icon-logout"/></svg>退出工作台</button>
       </nav>
@@ -267,6 +268,7 @@
               <div class="purchase-info">
                 <label>采购日期<input name="date" type="date" min="0001-01-01" max="9999-12-31" required></label>
                 <label>供应商<input name="supplier" maxlength="120" required></label>
+                <label>唛头（选填）<span class="select-control"><select name="shippingMarkId" aria-describedby="purchase-mark-hint"></select><svg class="icon" aria-hidden="true"><use href="#icon-chevron-down"/></svg></span><small id="purchase-mark-hint" class="muted">保存后用于导出箱唛</small></label>
                 <label class="purchase-notes">备注（选填）<textarea name="notes" rows="2" maxlength="2000"></textarea></label>
               </div>
             </section>
@@ -278,7 +280,7 @@
               <div id="purchase-lines"></div>
               <p id="purchase-lines-empty" class="purchase-status" hidden>选择「添加 SKU」，可跨商品勾选采购明细</p>
               <p id="purchase-catalog-empty" class="purchase-status" hidden>先在<a href="#products/new">商品档案中添加 SKU</a>，再填写采购明细</p>
-              <div class="purchase-total"><span>采购合计</span><strong id="purchase-total">0.00</strong><small>CNY</small></div>
+              <div class="purchase-total"><span id="purchase-cartons">合计 0 箱</span><span>采购合计</span><strong id="purchase-total">0.00</strong><small>CNY</small></div>
             </section>
             <div class="profit-actions"><button id="save-purchase" class="button primary" type="submit">保存采购单</button></div>
           </fieldset>
@@ -293,7 +295,7 @@
             <label>SKU<span class="select-control"><select name="skuCode" required></select><svg class="icon" aria-hidden="true"><use href="#icon-chevron-down"/></svg></span></label>
           </div>
           <div class="purchase-snapshot" hidden><strong data-purchase-product></strong><span data-purchase-sku class="muted"></span></div>
-          <label>数量（件）<input name="quantity" type="number" inputmode="numeric" min="1" max="1000000" step="1" value="1" required></label>
+          <div class="purchase-quantity"><label>数量（件）<input name="quantity" type="number" inputmode="numeric" min="1" max="1000000" step="1" value="1" required></label><small class="muted" data-purchase-cartons></small></div>
           <label>采购单价（CNY）<input name="unitPrice" type="number" inputmode="decimal" min="0" max="100000000" step="0.0001" required></label>
           <div class="purchase-subtotal"><span>小计（CNY）</span><strong data-purchase-subtotal>—</strong></div>
           <button type="button" class="button text-button" data-remove-purchase>移除</button>
@@ -335,6 +337,30 @@
           </div>
         </div>
       </section>
+
+      <section id="shipping-mark" class="view" aria-labelledby="shipping-mark-title" hidden>
+        <header class="page-header">
+          <div><h1 id="shipping-mark-title" tabindex="-1">唛头配置</h1><p>按目的地分别保存外箱唛头</p></div>
+          <button id="add-shipping-mark" class="button primary" type="button" data-action="new-shipping-mark" disabled><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg>添加唛头</button>
+        </header>
+        <p id="shipping-mark-status" class="quote-status" role="status" hidden></p>
+        <div class="surface">
+          <div class="surface-bar">
+            <h2 id="shipping-mark-list-title">全部唛头 <span id="shipping-mark-count" class="count"></span></h2>
+            <button id="shipping-mark-retry" class="button secondary" type="button" hidden>重新读取</button>
+          </div>
+          <div id="shipping-mark-table" class="table-wrap" role="region" aria-labelledby="shipping-mark-list-title" tabindex="0" hidden>
+            <table role="table">
+              <thead role="rowgroup"><tr role="row"><th scope="col">唛头名称</th><th scope="col">文本预览</th><th scope="col" class="actions-heading">操作</th></tr></thead>
+              <tbody id="shipping-mark-rows" role="rowgroup"></tbody>
+            </table>
+          </div>
+          <div id="shipping-mark-empty" class="empty compact" hidden>
+            <h3>还没有唛头</h3><p>点击「添加唛头」，创建菲律宾唛头、泰国唛头等配置。</p>
+          </div>
+        </div>
+      </section>
+
       <section id="mcp" class="view" aria-labelledby="mcp-title" hidden>
         <header class="page-header">
           <div><h1 id="mcp-title" tabindex="-1">MCP 配置</h1><p>连接 MCP 客户端，查询和维护商品、市场与汇率</p></div>
@@ -620,6 +646,22 @@
         <div class="footer-actions"><button class="button secondary" type="button" data-close="purchase-sku-dialog">取消</button><button id="confirm-purchase-skus" class="button primary" type="button" disabled>加入明细</button></div>
       </footer>
     </div>
+  </dialog>
+
+  <dialog id="shipping-mark-dialog" class="market-dialog" aria-labelledby="shipping-mark-dialog-title">
+    <form id="shipping-mark-form" class="dialog-form">
+      <header class="dialog-header"><h2 id="shipping-mark-dialog-title">添加唛头</h2><button class="button close-button" type="button" data-close="shipping-mark-dialog" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button></header>
+      <div class="dialog-body fields">
+        <label class="span-all">唛头名称<input name="name" maxlength="80" placeholder="例如：菲律宾唛头" required autofocus></label>
+        <label class="span-all">唛头文本<textarea name="text" rows="6" spellcheck="false" aria-describedby="shipping-mark-hint"></textarea></label>
+        <p id="shipping-mark-hint" class="span-all field-help">按外箱排版填写，换行和空格会保留。</p>
+      </div>
+      <p class="form-error dialog-error" id="shipping-mark-error" role="alert" hidden></p>
+      <footer class="dialog-footer">
+        <button id="delete-shipping-mark" class="button danger" type="button" hidden>删除唛头</button>
+        <div class="footer-actions"><button class="button secondary" type="button" data-close="shipping-mark-dialog">取消</button><button class="button primary" type="submit">保存唛头</button></div>
+      </footer>
+    </form>
   </dialog>
 
   <dialog id="category-dialog" class="market-dialog" aria-labelledby="category-dialog-title">

@@ -53,11 +53,12 @@ const loginView = byId("login-view");
 const categoryDialog = byId("category-dialog");
 const marketDialog = byId("market-dialog");
 const rateDialog = byId("rate-dialog");
+const shippingMarkDialog = byId("shipping-mark-dialog");
 const productForm = byId("product-form");
 const categoryForm = byId("category-form");
 const marketForm = byId("market-form");
 const rateForm = byId("rate-form");
-const dialogs = [categoryDialog, marketDialog, rateDialog];
+const dialogs = [categoryDialog, marketDialog, rateDialog, shippingMarkDialog];
 const dialogDrafts = new WeakMap();
 const unsavedDrafts = new Map();
 let draftDatabase;
@@ -82,7 +83,7 @@ const productsPerPage = 50;
 const quoteRateSources = {
   fixed: "固定汇率", manual: "手填汇率", manual_fallback: "手填备用", coinbase: "Coinbase", unavailable: "缺少汇率",
 };
-const views = new Set(["products", "product-editor", "sku-labels", "categories", "pricing", "order-profit", "purchase-orders", "purchase-editor", "markets", "rates", "mcp"]);
+const views = new Set(["products", "product-editor", "sku-labels", "categories", "pricing", "order-profit", "purchase-orders", "purchase-editor", "markets", "rates", "shipping-mark", "mcp"]);
 const skuLabelSelection = byId("sku-label-selection");
 const skuLabelOutput = byId("sku-label-output");
 const printSKULabels = byId("print-sku-labels");
@@ -99,6 +100,9 @@ const maxPurchaseLines = 100;
 const purchaseState = { listRequest: 0, editorRequest: 0, offset: 0, filters: "", savedID: 0, order: null };
 const purchaseSkuDialog = byId("purchase-sku-dialog");
 const purchaseSkuOptions = byId("purchase-sku-options");
+const shippingMarkForm = byId("shipping-mark-form");
+const shippingMarksPath = "/shipping-marks";
+const shippingMarkState = { items: new Map(), editing: null, sequence: 0 };
 const mcpState = { source: "", token: "", busy: false, failed: false, sequence: 0 };
 const state = {
   products: [], categories: [], markets: [], rates: [], view: "products", canonicalHash: "#products",
@@ -216,6 +220,10 @@ async function showLogin() {
   commandSearch.value = "";
   dialogOpenRequest++;
   workspace.hidden = true;
+  shippingMarkState.sequence++;
+  shippingMarkState.items.clear();
+  shippingMarkState.editing = null;
+  byId("shipping-mark-rows").replaceChildren();
   closeProductEditor();
   clearSKULabels();
   await Promise.all(dialogs.map((dialog) => closeDialog(dialog)));
@@ -246,6 +254,7 @@ async function showLogin() {
   categoryForm.reset();
   marketForm.reset();
   rateForm.reset();
+  shippingMarkForm.reset();
   for (const block of [...skuTable.tBodies]) block.remove();
   byId("startup").hidden = true;
   loginView.hidden = false;
@@ -315,6 +324,7 @@ function navigate(focusHeading = false) {
   if (state.view === "purchase-editor") refreshProducts();
   if (state.view === "markets") refreshPendingFixedFees();
   if (state.view === "rates") refreshRates();
+  if (state.view === "shipping-mark") loadShippingMarks();
   if (state.view === "mcp") updateMCP();
 }
 
@@ -340,6 +350,52 @@ function render() {
   if (state.view === "pricing") renderPricing();
   if (state.view === "order-profit") renderOrderProfit();
   if (state.view === "rates") renderRates();
+}
+
+function renderShippingMarks() {
+  const { items } = shippingMarkState;
+  const rows = document.createDocumentFragment();
+  for (const item of items.values()) {
+    const row = node("tr");
+    rowHeading(row, node("strong", item.name));
+    cell(row, node("span", item.text || "—", "shipping-mark-preview")).classList.add("span-all");
+    const edit = button("编辑", "edit-shipping-mark", item.id);
+    edit.setAttribute("aria-label", `编辑唛头 ${item.name}`);
+    cell(row, edit);
+    rows.append(row);
+  }
+  renderRows("shipping-mark-rows", rows);
+  byId("shipping-mark-count").textContent = `${numbers.format(items.size)} 项`;
+  byId("shipping-mark-table").hidden = !items.size;
+  byId("shipping-mark-empty").hidden = Boolean(items.size);
+  byId("add-shipping-mark").disabled = false;
+  byId("shipping-mark-retry").hidden = true;
+  message(byId("shipping-mark-status"));
+}
+
+async function loadShippingMarks() {
+  const sequence = ++shippingMarkState.sequence;
+  const current = () => sequence === shippingMarkState.sequence && state.view === "shipping-mark" && !workspace.hidden;
+  const status = byId("shipping-mark-status");
+  byId("add-shipping-mark").disabled = true;
+  byId("shipping-mark-table").hidden = true;
+  byId("shipping-mark-empty").hidden = true;
+  byId("shipping-mark-retry").hidden = true;
+  byId("shipping-mark-count").textContent = "";
+  status.classList.remove("error");
+  message(status, "正在读取唛头…");
+  try {
+    const items = await request(shippingMarksPath);
+    if (!current()) return;
+    shippingMarkState.items.clear();
+    for (const item of items) shippingMarkState.items.set(item.id, item);
+    renderShippingMarks();
+  } catch (error) {
+    if (!current()) return;
+    status.classList.add("error");
+    message(status, error.message);
+    byId("shipping-mark-retry").hidden = false;
+  }
 }
 
 function renderMCP() {
@@ -761,7 +817,11 @@ function renderLineSKUs(line, selectSingle = false) {
   const select = line.querySelector('[name="skuCode"]');
   replaceSelectOptions(select, [
     new Option(item ? "选择 SKU" : "先选择商品", ""),
-    ...(item?.skus || []).map(skuOption),
+    ...(item?.skus || []).map((sku) => {
+      const option = skuOption(sku);
+      option.dataset.unitsPerCarton = sku.unitsPerCarton;
+      return option;
+    }),
   ]);
   select.disabled = !item;
   if (selectSingle && item?.skus.length === 1) select.value = item.skus[0].code;
@@ -953,11 +1013,20 @@ async function openPurchaseEditor(key) {
   byId("purchase-fields").disabled = false;
   byId("purchase-editor-title").textContent = isNew ? "新建采购单" : `采购单 ${purchaseNumber(key)}`;
   purchaseStatus(byId("purchase-form-status"));
-  purchaseStatus(status, isNew ? "" : "正在读取采购单…");
+  purchaseStatus(status, "正在读取采购信息…");
   try {
-    const item = isNew ? null : await request(`${purchaseListPath}/${key}`);
+    const [item, marks] = await Promise.all([isNew ? null : request(`${purchaseListPath}/${key}`), request(shippingMarksPath)]);
     if (sequence !== purchaseState.editorRequest) return;
     purchaseState.order = item;
+    const select = purchaseForm.elements.shippingMarkId;
+    const saved = item?.shippingMark;
+    select.replaceChildren(new Option("不使用唛头", "0"));
+    if (saved) select.add(new Option(`${saved.name}（单据已保存）`, "saved"));
+    for (const mark of marks) {
+      if (saved && saved.id === mark.id && saved.name === mark.name && saved.text === mark.text) continue;
+      select.add(new Option(mark.name, mark.id));
+    }
+    select.value = saved ? "saved" : "0";
     if (item?.lines.length) {
       exportLabels.href = `/api${purchaseListPath}/${key}/labels.xlsx`;
       exportLabels.hidden = false;
@@ -981,6 +1050,7 @@ function createPurchaseLine(entry) {
     line.dataset.productId = entry.productId || "";
     line.dataset.productName = entry.productName;
     line.dataset.skuCode = entry.skuCode;
+    line.dataset.unitsPerCarton = entry.unitsPerCarton;
     line.querySelector(".purchase-catalog").remove();
     line.querySelector(".purchase-snapshot").hidden = false;
     line.querySelector("[data-purchase-product]").textContent = entry.productName;
@@ -1102,8 +1172,16 @@ function updatePurchaseLineControls() {
 
 function updatePurchaseTotal() {
   let total = 0n;
+  let cartons = 0;
+  let packingKnown = true;
   for (const line of purchaseLineRows()) {
     const quantity = line.querySelector('[name="quantity"]');
+    const perCarton = Number(line.dataset.unitsPerCarton ?? line.querySelector('[name="skuCode"]')?.selectedOptions[0]?.dataset.unitsPerCarton);
+    const count = perCarton > 0 && quantity.validity.valid ? Math.ceil(quantity.valueAsNumber / perCarton) : 0;
+    line.querySelector("[data-purchase-cartons]").textContent = perCarton > 0
+      ? `${perCarton} 件/箱 · ${count || "—"} 箱` : "装箱数待确认";
+    cartons += count;
+    if (!count) packingKnown = false;
     const price = line.querySelector('[name="unitPrice"]');
     const subtotal = line.querySelector("[data-purchase-subtotal]");
     if (!quantity.validity.valid || !price.validity.valid) {
@@ -1116,6 +1194,7 @@ function updatePurchaseTotal() {
     subtotal.textContent = purchaseMoney(cents);
   }
   byId("purchase-total").textContent = purchaseMoney(total);
+  byId("purchase-cartons").textContent = packingKnown ? `合计 ${numbers.format(cartons)} 箱` : "总箱数待确认";
 }
 
 function prefillPurchasePrice(line) {
@@ -1219,6 +1298,8 @@ async function savePurchase(event) {
   });
   const { date, supplier, notes } = purchaseForm.elements;
   const body = { date: date.value, supplier: supplier.value, notes: notes.value, revision: item?.revision || 0, lines };
+  const selectedMark = purchaseForm.elements.shippingMarkId.value;
+  if (selectedMark !== "saved" && (selectedMark !== "0" || item?.shippingMark)) body.shippingMarkId = Number(selectedMark);
   fields.disabled = true;
   purchaseStatus(status, "正在保存采购单…");
   try {
@@ -1433,6 +1514,15 @@ function prepareProduct(item, draft) {
     if (coverId) setProductImage(coverUpload, { id: coverId, url: `/api/images/${coverId}` });
     for (const entry of item?.skus || [{}]) addSKU(entry);
   }
+}
+
+function prepareShippingMark(item) {
+  shippingMarkState.editing = item || null;
+  fillForm(shippingMarkForm, item || {}, ["name", "text"]);
+  byId("shipping-mark-dialog-title").textContent = item ? "编辑唛头" : "添加唛头";
+  byId("delete-shipping-mark").hidden = !item;
+  message(byId("shipping-mark-error"));
+  return shippingMarkForm.elements.name;
 }
 
 function prepareCategory(item) {
@@ -2060,7 +2150,9 @@ function productSort(left, right) {
 function updateProductSummary(item) {
   const { id, name, categoryId, category, updatedAt } = item;
   const summary = { id, name, categoryId, category, updatedAt, coverId: item.images[0] ?? 0,
-    skus: item.skus.map(({ code, name, cost }) => ({ code, name, cost })) };
+    skus: item.skus.map(({ code, name, cost, overrides }) => ({
+      code, name, cost, unitsPerCarton: overrides?.unitsPerCarton ?? item.logistics.unitsPerCarton,
+    })) };
   state.products = upsert(state.products, summary, productSort);
   state.productPage = 0;
 }
@@ -2244,6 +2336,8 @@ document.addEventListener("click", (event) => {
     case "copy-product": copyProduct(id, target); break;
     case "new-category": openDialog(categoryDialog, prepareCategory); break;
     case "edit-category": openDialog(categoryDialog, prepareCategory, state.categories.find((item) => item.id === id)); break;
+    case "new-shipping-mark": openDialog(shippingMarkDialog, prepareShippingMark); break;
+    case "edit-shipping-mark": openDialog(shippingMarkDialog, prepareShippingMark, shippingMarkState.items.get(id)); break;
     case "new-market": openDialog(marketDialog, prepareMarket); break;
     case "edit-market": openDialog(marketDialog, prepareMarket, state.markets.find((item) => item.id === id)); break;
     case "new-rate": openDialog(rateDialog, prepareRate); break;
@@ -2520,6 +2614,33 @@ marketForm.addEventListener("submit", (event) => {
   });
 });
 
+function mutateShippingMark(method, body) {
+  const item = shippingMarkState.editing;
+  submitForm(shippingMarkForm, byId("shipping-mark-error"), async () => {
+    const saved = await request(item ? `${shippingMarksPath}/${item.id}` : shippingMarksPath, { method, body });
+    if (workspace.hidden) return;
+    shippingMarkState.sequence++;
+    if (method === "DELETE") shippingMarkState.items.delete(item.id);
+    else shippingMarkState.items.set(saved.id, saved);
+    await closeDialog(shippingMarkDialog, { discardDraft: true });
+    if (!workspace.hidden && state.view === "shipping-mark") {
+      renderShippingMarks();
+      notice(method === "DELETE" ? "唛头已删除" : "唛头已保存");
+    }
+  });
+}
+
+shippingMarkForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const { name, text } = shippingMarkForm.elements;
+  mutateShippingMark(shippingMarkState.editing ? "PUT" : "POST", { name: name.value, text: text.value });
+});
+byId("delete-shipping-mark").addEventListener("click", () => {
+  const item = shippingMarkState.editing;
+  if (item && window.confirm(`删除「${item.name}」？此操作无法撤销。`)) mutateShippingMark("DELETE");
+});
+byId("shipping-mark-retry").addEventListener("click", loadShippingMarks);
+
 byId("delete-product").addEventListener("click", () => {
   const item = productEditor?.item;
   if (!item || !window.confirm(`删除「${item.name}」及其 SKU 和图片？此操作无法撤销。`)) return;
@@ -2715,6 +2836,7 @@ byId("confirm-purchase-skus").addEventListener("click", () => {
   }
   const quantity = fragment.firstElementChild.querySelector('[name="quantity"]');
   purchaseLines.append(fragment);
+  purchaseEdited();
   updatePurchaseLineControls();
   purchaseSkuDialog.close();
   quantity.focus();
@@ -2727,6 +2849,7 @@ purchaseLines.addEventListener("click", (event) => {
   const index = rows.indexOf(line);
   const next = rows[index + 1] || rows[index - 1];
   line.remove();
+  purchaseEdited();
   updatePurchaseLineControls();
   const focus = next?.querySelector('[name="productId"], [name="quantity"]') || byId("add-purchase-line");
   focus.focus();
@@ -2746,7 +2869,15 @@ purchaseLines.addEventListener("change", (event) => {
     updatePurchaseTotal();
   }
 });
+function purchaseEdited() {
+  const link = byId("export-purchase-labels");
+  if (link.hidden) return;
+  link.hidden = true;
+  purchaseStatus(byId("purchase-load-status"), "采购单有未保存的更改，保存后可导出最新标签。");
+}
+
 purchaseForm.addEventListener("input", (event) => {
+  purchaseEdited();
   if (event.target.name === "unitPrice" || event.target.name === "quantity") updatePurchaseTotal();
 });
 purchaseForm.addEventListener("submit", savePurchase);
