@@ -44,7 +44,11 @@
   <div id="workspace" class="workspace" hidden>
     <aside class="sidebar">
       <a href="#products" class="brand" aria-label="Farshore 远岸"><span class="brand-mark" aria-hidden="true"></span><span>Farshore <small>远岸</small></span></a>
-      <nav aria-label="工作台">
+      <button id="nav-toggle" class="button secondary nav-toggle" type="button" aria-controls="workspace-menu" aria-expanded="false">
+        <span class="visually-hidden">切换栏目：</span><span id="nav-current">商品档案</span>
+        <svg class="icon" aria-hidden="true"><use href="#icon-chevron-down"/></svg>
+      </button>
+      <nav id="workspace-menu" aria-label="工作台">
         <a href="#products" data-view="products"><svg class="icon" aria-hidden="true"><use href="#icon-package"/></svg>商品档案</a>
         <a href="#categories" data-view="categories"><svg class="icon" aria-hidden="true"><use href="#icon-category"/></svg>商品分类</a>
         <a href="#purchase-orders" data-view="purchase-orders"><svg class="icon" aria-hidden="true"><use href="#icon-purchase"/></svg>采购单</a>
@@ -53,8 +57,8 @@
         <a href="#markets" data-view="markets"><svg class="icon" aria-hidden="true"><use href="#icon-globe"/></svg>市场与平台</a>
         <a href="#rates" data-view="rates"><svg class="icon" aria-hidden="true"><use href="#icon-rates"/></svg>汇率</a>
         <a href="#mcp" data-view="mcp"><svg class="icon" aria-hidden="true"><use href="#icon-connect"/></svg>MCP 配置</a>
+        <button id="logout" class="button sidebar-action" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#icon-logout"/></svg>退出工作台</button>
       </nav>
-      <button id="logout" class="button sidebar-action" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#icon-logout"/></svg>退出工作台</button>
     </aside>
 
     <main>
@@ -111,7 +115,6 @@
             </table>
           </div>
           <div id="categories-empty" class="empty" hidden>
-            <div class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#icon-category"/></svg></div>
             <h3>还没有商品分类</h3><p>添加后即可在商品表单中选择</p>
           </div>
         </div>
@@ -120,7 +123,6 @@
       <section id="pricing" class="view" aria-labelledby="pricing-title" hidden>
         <header class="page-header"><div><h1 id="pricing-title" tabindex="-1">商品定价</h1><p>按 SKU 比较各平台的建议售价、成本和预计利润</p></div></header>
         <div id="pricing-empty" class="surface empty" hidden>
-          <div class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#icon-tag"/></svg></div>
           <h2>先添加一个商品</h2><p>定价需要 SKU 采购成本、外箱尺寸和装箱数</p>
           <a class="button secondary" href="#products/new?from=pricing">新建商品 <svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
         </div>
@@ -173,7 +175,6 @@
           <div><h1 id="order-profit-title" tabindex="-1">订单利润</h1><p>用实际到账金额和各 SKU 的销售数量计算整单利润</p></div>
         </header>
         <div id="order-profit-empty" class="surface empty" hidden>
-          <div class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#icon-calculator"/></svg></div>
           <h2>先添加一个商品</h2><p>订单成本取自商品档案中的 SKU 采购成本</p>
           <a class="button secondary" href="#products/new">新建商品 <svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
         </div>
@@ -247,12 +248,10 @@
       </section>
 
       <section id="purchase-editor" class="view" aria-labelledby="purchase-editor-title" hidden>
-        <header class="page-header">
-          <div><h1 id="purchase-editor-title" tabindex="-1">新建采购单</h1></div>
-          <div class="purchase-label-actions">
-            <a id="export-purchase-labels" class="button primary" download hidden><svg class="icon" aria-hidden="true"><use href="#icon-tag"/></svg>导出标签</a>
-            <a class="button secondary" href="#purchase-orders">返回采购单</a>
-          </div>
+        <header class="editor-header">
+          <a class="button text-button back-link" href="#purchase-orders"><svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg>返回采购单</a>
+          <h1 id="purchase-editor-title" tabindex="-1">新建采购单</h1>
+          <a id="export-purchase-labels" class="button secondary" download hidden><svg class="icon" aria-hidden="true"><use href="#icon-tag"/></svg>导出标签</a>
         </header>
         <p id="purchase-load-status" class="quote-status" role="status" hidden></p>
         <form id="purchase-form" hidden>
@@ -271,8 +270,8 @@
                 <button id="add-purchase-line" class="button secondary" type="button" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg>添加 SKU</button>
               </div>
               <div id="purchase-lines"></div>
-              <p id="purchase-lines-empty" class="purchase-status" hidden>点击「添加 SKU」，可一次勾选多个商品的 SKU。</p>
-              <p id="purchase-catalog-empty" class="purchase-status" hidden>先在<a href="#products/new">商品档案添加 SKU</a>，即可新增采购明细。</p>
+              <p id="purchase-lines-empty" class="purchase-status" hidden>选择「添加 SKU」，可跨商品勾选采购明细</p>
+              <p id="purchase-catalog-empty" class="purchase-status" hidden>先在<a href="#products/new">商品档案中添加 SKU</a>，再填写采购明细</p>
               <div class="purchase-total"><span>采购合计</span><strong id="purchase-total">0.00</strong><small>CNY</small></div>
             </section>
             <div class="profit-actions"><button id="save-purchase" class="button primary" type="submit">保存采购单</button></div>
@@ -309,7 +308,6 @@
             </table>
           </div>
           <div id="markets-empty" class="empty" hidden>
-            <div class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#icon-globe"/></svg></div>
             <h3>还没有市场配置</h3><p>同一市场内的各平台可以使用不同的定价参数</p>
             <button class="button secondary" type="button" data-action="new-market">添加第一个市场平台 <svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg></button>
           </div>
@@ -333,7 +331,7 @@
       </section>
       <section id="mcp" class="view" aria-labelledby="mcp-title" hidden>
         <header class="page-header">
-          <div><h1 id="mcp-title" tabindex="-1">MCP 配置</h1><p>连接 Agent，让它查询和维护远岸里的商品、市场与汇率。</p></div>
+          <div><h1 id="mcp-title" tabindex="-1">MCP 配置</h1><p>连接 MCP 客户端，查询和维护商品、市场与汇率</p></div>
         </header>
         <div class="mcp-layout">
           <section class="surface mcp-panel" aria-labelledby="mcp-access-title">
@@ -384,9 +382,9 @@
         </div>
       </section>
       <section id="sku-labels" class="view" aria-labelledby="sku-labels-title" hidden>
-        <header class="page-header sku-label-screen">
+        <header class="editor-header sku-label-screen">
+          <a id="sku-label-back" class="button text-button back-link" href="#products"><svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg>返回商品</a>
           <div>
-            <a id="sku-label-back" class="button text-button product-back" href="#products"><svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg>返回商品</a>
             <h1 id="sku-labels-title" tabindex="-1">SKU 标签</h1>
             <p id="sku-label-product" hidden></p>
           </div>
@@ -404,8 +402,8 @@
       </section>
 
       <section id="product-editor" class="view" aria-labelledby="product-editor-title" hidden>
-        <header class="product-editor-header">
-          <a id="product-back" class="button text-button product-back" href="#products"><svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg><span>返回商品档案</span></a>
+        <header class="editor-header">
+          <a id="product-back" class="button text-button back-link" href="#products"><svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg><span>返回商品档案</span></a>
           <h1 id="product-editor-title" tabindex="-1">新建商品</h1>
         </header>
         <p id="product-editor-status" class="notice" role="status" hidden></p>
@@ -457,7 +455,7 @@
                 </div>
                 <p id="sku-sort-help" class="field-help" hidden>拖动手柄调整顺序，也可聚焦手柄后按 ↑ 或 ↓。</p>
               </header>
-              <span id="sku-sort-status" role="status"></span>
+              <span id="sku-sort-status" class="visually-hidden" role="status"></span>
               <table id="sku-table" role="table" aria-labelledby="product-skus-title">
                 <thead role="rowgroup">
                   <tr role="row">
@@ -577,7 +575,7 @@
       </div>
       <div class="dialog-body purchase-picker-body">
         <div id="purchase-sku-options"></div>
-        <p id="purchase-sku-no-results" hidden>没有匹配的 SKU，请更换搜索词。</p>
+        <p id="purchase-sku-no-results" hidden>没有匹配的 SKU，试试其他名称或编码</p>
       </div>
       <footer class="dialog-footer">
         <span id="purchase-sku-count" role="status"></span>

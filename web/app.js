@@ -2,6 +2,8 @@
 
 const byId = (id) => document.getElementById(id);
 const workspace = byId("workspace");
+const navToggle = byId("nav-toggle");
+const navMenu = byId("workspace-menu");
 const loginView = byId("login-view");
 const categoryDialog = byId("category-dialog");
 const marketDialog = byId("market-dialog");
@@ -70,6 +72,11 @@ function node(tag, value, className) {
   if (value !== undefined) element.textContent = value;
   if (className) element.className = className;
   return element;
+}
+
+function appendSKUCaption(label, code, name) {
+  label.append(node("span", code, "ledger-code"));
+  if (name !== code) label.append(` · ${name}`);
 }
 
 function icon(name) {
@@ -211,7 +218,12 @@ async function start() {
   navigate();
 }
 
+function setNavExpanded(open) {
+  navToggle.setAttribute("aria-expanded", String(open));
+}
+
 function navigate(focusHeading = false) {
+  setNavExpanded(false);
   const hash = location.hash.slice(1);
   const productRoute = hash.match(/^products\/(?:new(\?from=pricing)?|([1-9]\d*)\/edit)$/);
   const purchaseRoute = hash.match(/^purchase-orders\/(new|[1-9]\d*)$/);
@@ -228,9 +240,11 @@ function navigate(focusHeading = false) {
   if (labelRoute) openSKULabels(labelRoute[1]);
   for (const view of views) byId(view).hidden = view !== state.view;
   const navView = productRoute || labelRoute ? "products" : purchaseRoute ? "purchase-orders" : state.view;
-  for (const link of document.querySelectorAll("[data-view]")) {
-    if (link.dataset.view === navView) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
+  for (const link of navMenu.querySelectorAll("[data-view]")) {
+    if (link.dataset.view === navView) {
+      link.setAttribute("aria-current", "page");
+      byId("nav-current").textContent = link.textContent;
+    } else link.removeAttribute("aria-current");
   }
   const heading = byId(`${state.view}-title`);
   document.title = `${heading.textContent} · Farshore 远岸`;
@@ -439,7 +453,7 @@ function renderMarkets() {
   for (const profile of state.markets) {
     const row = node("tr");
     rowHeading(row, node("strong", profile.name), node("span", profile.platform, "muted"));
-    cell(row, profile.currency);
+    cell(row, node("span", profile.currency, "currency-code"));
     cell(row, profile.freightRate === null ? "待配置" : numbers.format(profile.freightRate));
     cell(row, `${numbers.format(profile.feePercent)}%`);
     cell(row, `${numbers.format(profile.discountPercent)}%`);
@@ -576,10 +590,12 @@ async function loadQuotes(id, code, refresh = false) {
       if (rateInfo.stale) labels.push(node("span", "汇率已过期", "quote-rate-warning"));
       rowHeading(row, ...labels);
       if (amounts) {
-        const money = (value) => `${moneyFormats[market.decimals].format(value)} ${market.currency}`;
+        const marketMoney = moneyFormats[market.decimals];
         const localToCny = (value) => `${moneyFormats[2].format(value * market.exchangeRate)} CNY`;
-        cell(row, node("strong", money(amounts.price), "price-value"));
-        cell(row, money(amounts.discountedPrice));
+        const price = node("strong", marketMoney.format(amounts.price), "price-value");
+        price.append(" ", node("small", market.currency));
+        cell(row, price);
+        cell(row, `${marketMoney.format(amounts.discountedPrice)} ${market.currency}`);
         cell(row, `${numbers.format(amounts.freightCny)} CNY`);
         cell(row, localToCny(amounts.totalLocal));
         cell(row, localToCny(amounts.platformFee));
@@ -773,7 +789,7 @@ async function loadPurchaseOrders() {
       const link = node("a", "查看 / 编辑", "button text-button");
       link.href = `#purchase-orders/${item.id}`;
       link.setAttribute("aria-label", `查看或编辑采购单 ${purchaseNumber(item.id)}`);
-      rowHeading(row, purchaseNumber(item.id));
+      rowHeading(row, node("span", purchaseNumber(item.id), "ledger-code"));
       cell(row, item.date);
       cell(row, item.supplier);
       cell(row, item.lineCount);
@@ -858,7 +874,7 @@ function createPurchaseLine(entry) {
     line.querySelector(".purchase-catalog").remove();
     line.querySelector(".purchase-snapshot").hidden = false;
     line.querySelector("[data-purchase-product]").textContent = entry.productName;
-    line.querySelector("[data-purchase-sku]").textContent = entry.skuCode === entry.skuName ? entry.skuCode : `${entry.skuCode} · ${entry.skuName}`;
+    appendSKUCaption(line.querySelector("[data-purchase-sku]"), entry.skuCode, entry.skuName);
     line.querySelector('[name="quantity"]').value = entry.quantity;
     line.querySelector('[name="unitPrice"]').value = entry.unitPrice10000 / 10000;
   } else {
@@ -1024,7 +1040,9 @@ function renderPurchaseSkuOptions() {
       input.value = sku.code;
       input.disabled = inOrder(product.id, product.name, sku.code);
       input.checked = input.disabled || selected.has(key);
-      option.append(input, node("span", sku.name === sku.code ? sku.code : `${sku.code} · ${sku.name}`));
+      const caption = node("span");
+      appendSKUCaption(caption, sku.code, sku.name);
+      option.append(input, caption);
       if (input.disabled) option.append(node("small", "已在单中"));
       group.append(option);
     }
@@ -1946,7 +1964,24 @@ function marketSort(left, right) {
   return left.name.localeCompare(right.name) || left.platform.localeCompare(right.platform) || left.id - right.id;
 }
 
+navToggle.addEventListener("click", () => setNavExpanded(navToggle.getAttribute("aria-expanded") !== "true"));
+const sidebar = navMenu.closest(".sidebar");
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || navToggle.getAttribute("aria-expanded") !== "true") return;
+  event.preventDefault();
+  navToggle.focus();
+  setNavExpanded(false);
+});
+sidebar.addEventListener("focusout", (event) => {
+  if (event.relatedTarget && !sidebar.contains(event.relatedTarget)) setNavExpanded(false);
+});
+window.matchMedia("(max-width: 760px)").addEventListener("change", () => setNavExpanded(false));
+
 document.addEventListener("click", (event) => {
+  if (navToggle.getAttribute("aria-expanded") === "true" && !navToggle.contains(event.target)) {
+    if (navMenu.contains(document.activeElement)) navToggle.focus({ preventScroll: true });
+    setNavExpanded(false);
+  }
   const target = event.target.closest("button");
   if (!target) return;
   if (target.dataset.close) closeDialog(byId(target.dataset.close));
