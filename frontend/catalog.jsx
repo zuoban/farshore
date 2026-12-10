@@ -1,6 +1,5 @@
-import { ArrowRightIcon, GlobeIcon, ListIcon, PackageIcon, SearchIcon } from "lucide-react";
+import { ArrowRightIcon, PackageIcon, SearchIcon } from "lucide-react";
 import React, { useId, useRef, useState } from "react";
-import { Badge } from "./components/ui/badge.jsx";
 import { Button } from "./components/ui/button.jsx";
 import { Card } from "./components/ui/card.jsx";
 import { Checkbox } from "./components/ui/checkbox.jsx";
@@ -40,12 +39,12 @@ function catalogEntries(products, categories, query) {
   return entries;
 }
 
-function Metric({ icon: Icon, label, value }) {
+function Metric({ label, value }) {
   return (
-    <Card>
-      <dt><span className="metric-icon"><Icon className="icon" aria-hidden="true" /></span>{label}</dt>
+    <div>
+      <dt>{label}</dt>
       <dd>{numbers.format(value)}</dd>
-    </Card>
+    </div>
   );
 }
 
@@ -102,9 +101,7 @@ function ProductRow({ entry, query, selected, onSelect, onCopy, onQuote }) {
         </FieldLabel>
       </TableHead>
       <LabeledCell label="分类">
-        <Badge variant="secondary" className="tw:max-w-full tw:whitespace-normal tw:wrap-anywhere">
-          {category || "未分类"}
-        </Badge>
+        <span className="tw:text-body tw:wrap-anywhere">{category || "未分类"}</span>
       </LabeledCell>
       <LabeledCell label="SKU" numeric><SKUChoice product={product} matches={matches} code={code} setCode={setCode} /></LabeledCell>
       <LabeledCell label="最近更新">
@@ -114,9 +111,9 @@ function ProductRow({ entry, query, selected, onSelect, onCopy, onQuote }) {
         <Button asChild size="sm" variant="ghost"><a href={`#products/${product.id}/edit`} aria-label={`编辑 ${product.name}`}>编辑</a></Button>
         <Button type="button" size="sm" variant="ghost" busyIndicator aria-label={`复制 ${product.name}`}
           onClick={(event) => onCopy(product.id, event.currentTarget)}>复制</Button>
-        <Button type="button" size="sm" variant="secondary" className="catalog-quote" disabled={!canQuote}
+        <Button type="button" size="sm" variant="ghost" className="catalog-quote" disabled={!canQuote}
           aria-label={canQuote ? `查看 ${product.name}${code ? ` ${code}` : ""} 的定价` : `请先选择 ${product.name} 要定价的 SKU`}
-          onClick={() => onQuote(product.id, code)}>定价<ArrowRightIcon className="icon" aria-hidden="true" /></Button>
+          onClick={() => onQuote(product.id, code)}>定价</Button>
       </TableCell>
     </TableRow>
   );
@@ -160,20 +157,20 @@ export function Catalog({ products, categories, marketCount, selection, archiveA
   };
   return (
     <>
-      <dl className="metrics catalog-metrics">
-        <Metric icon={PackageIcon} label="商品总数" value={products.length} />
-        <Metric icon={ListIcon} label="SKU 总数" value={products.reduce((count, item) => count + item.skus.length, 0)} />
-        <Metric icon={GlobeIcon} label="已配置市场平台" value={marketCount} />
-      </dl>
+      <Card as="dl" className="metrics catalog-metrics">
+        <Metric label="商品总数" value={products.length} />
+        <Metric label="SKU 总数" value={products.reduce((count, item) => count + item.skus.length, 0)} />
+        <Metric label="市场平台" value={marketCount} />
+      </Card>
       <Card className="catalog-surface">
         <div className="surface-bar">
           <h2 id="product-list-title">
-            {query ? "匹配商品" : "全部商品"}<Badge variant="secondary" className="tw:ml-2 tw:border-0 tw:text-[13px] tw:text-muted tw:tabular-nums" aria-live="polite">{numbers.format(entries.length)} 项</Badge>
+            {query ? "匹配商品" : "全部商品"}<span className="list-count" aria-live="polite">{numbers.format(entries.length)} 项</span>
           </h2>
-          <InputGroup className="tw:w-[min(100%,320px)] tw:bg-rail tw:max-[480px]:w-full">
+          <InputGroup className="tw:w-[min(100%,320px)] tw:max-[480px]:w-full">
             <InputGroupAddon className="tw:pl-3 tw:pr-0" aria-hidden="true"><SearchIcon className="icon" /></InputGroupAddon>
             <InputGroupInput id="product-search" ref={searchField} type="search" value={search} aria-label="搜索商品"
-              aria-description="用空格组合关键词，例如「收纳盒 蓝色」。" placeholder="名称、分类或 SKU，空格组合"
+              aria-description="用空格组合关键词，例如「收纳盒 蓝色」。" placeholder="搜索商品、分类或 SKU"
               onChange={(event) => setQuery(event.target.value)} />
           </InputGroup>
         </div>

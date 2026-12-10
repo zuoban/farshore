@@ -1,7 +1,7 @@
 import * as React from "react"
 import { cn } from "../../lib/utils.js"
 
-const cardClass = "tw:rounded-panel tw:border tw:bg-card tw:text-card-foreground tw:shadow-surface"
+const cardClass = "tw:rounded-panel tw:border tw:bg-card tw:text-card-foreground"
 
 function Card({
   as: Component = "div",

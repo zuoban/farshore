@@ -112,8 +112,7 @@ export function PurchaseForm({ dateRef }) {
         <Card as="section" className="purchase-lines-panel" aria-labelledby="purchase-lines-title">
           <div className="surface-bar">
             <h2 id="purchase-lines-title">
-              SKU 明细<Badge id="purchase-line-count" variant="secondary"
-                className="tw:ml-2 tw:border-0 tw:text-[13px] tw:text-muted tw:tabular-nums tw:empty:hidden" />
+              SKU 明细<span id="purchase-line-count" className="list-count" />
             </h2>
             <Button id="add-purchase-line" variant="outline" type="button" aria-haspopup="dialog">
               <PlusIcon className="icon" aria-hidden="true" />添加 SKU

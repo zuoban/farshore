@@ -65,7 +65,7 @@ function EmptyTitle({
   return (
     <Component
       data-slot="empty-title"
-      className={cn("tw:text-lg tw:font-medium tw:tracking-tight", className)}
+      className={cn("tw:text-lg tw:font-medium", className)}
       {...props}
     />
   )

@@ -1,4 +1,3 @@
-import { Badge } from "./components/ui/badge.jsx";
 import { Button } from "./components/ui/button.jsx";
 import { Card } from "./components/ui/card.jsx";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "./components/ui/empty.jsx";
@@ -15,11 +14,9 @@ export function CategoryList({ categories, products }) {
 
   return (
     <Card>
-      <div className="tw:flex tw:min-h-16 tw:items-center tw:px-3 tw:py-3 tw:min-[481px]:px-4 tw:min-[761px]:px-6">
+      <div className="surface-bar">
         <h2 id="category-list-title">
-          全部分类<Badge variant="secondary" className="tw:ml-2 tw:border-0 tw:text-[13px] tw:text-muted tw:tabular-nums">
-            {numbers.format(categories.length)} 项
-          </Badge>
+          全部分类<span className="list-count">{numbers.format(categories.length)} 项</span>
         </h2>
       </div>
       {categories.length ? (

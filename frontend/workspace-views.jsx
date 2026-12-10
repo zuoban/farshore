@@ -188,8 +188,7 @@ function MarketsView() {
       <Card>
         <div className="surface-bar">
           <h2 id="market-list-title">
-            定价配置<Badge id="market-count" variant="secondary"
-              className="tw:ml-2 tw:border-0 tw:text-[13px] tw:text-muted tw:tabular-nums tw:empty:hidden" />
+            定价配置<span id="market-count" className="list-count" />
           </h2>
           <Button variant="ghost" asChild>
             <a href="#rates">管理汇率 <ArrowRightIcon className="icon" aria-hidden="true" /></a>
@@ -243,8 +242,7 @@ function ShippingMarksView() {
       <Card>
         <div className="surface-bar">
           <h2 id="shipping-mark-list-title">
-            全部唛头<Badge id="shipping-mark-count" variant="secondary"
-              className="tw:ml-2 tw:border-0 tw:text-[13px] tw:text-muted tw:tabular-nums tw:empty:hidden" />
+            全部唛头<span id="shipping-mark-count" className="list-count" />
           </h2>
           <Button id="shipping-mark-retry" type="button" variant="outline" hidden>重新读取</Button>
         </div>
@@ -252,7 +250,7 @@ function ShippingMarksView() {
         <Empty id="shipping-mark-empty" className="tw:min-h-44" hidden>
           <EmptyHeader>
             <EmptyTitle as="h3" className="tw:text-[20px] tw:font-semibold">还没有唛头</EmptyTitle>
-            <EmptyDescription className="tw:text-body">点击「添加唛头」，创建菲律宾唛头、泰国唛头等配置。</EmptyDescription>
+            <EmptyDescription className="tw:text-body">为菲律宾、泰国等目的地保存各自的外箱唛头</EmptyDescription>
           </EmptyHeader>
         </Empty>
       </Card>

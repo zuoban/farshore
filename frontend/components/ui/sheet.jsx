@@ -15,14 +15,14 @@ function SheetContent({ className, children, ...props }) {
       <SheetPrimitive.Content
         data-slot="sheet-content"
         className={cn(
-          "tw:fixed tw:inset-y-0 tw:right-0 tw:z-50 tw:flex tw:w-[calc(100%-2rem)] tw:max-w-[340px] tw:flex-col tw:gap-4 tw:overflow-y-auto tw:overscroll-contain tw:border-l tw:bg-background tw:p-4 tw:shadow-lg tw:outline-none tw:motion-safe:animate-in tw:motion-safe:slide-in-from-right",
+          "tw:fixed tw:inset-y-0 tw:right-0 tw:z-50 tw:flex tw:w-[calc(100%-2rem)] tw:max-w-[340px] tw:flex-col tw:gap-4 tw:overflow-y-auto tw:overscroll-contain tw:border-l tw:bg-background tw:p-4 tw:shadow-overlay tw:outline-none",
           className,
         )}
         {...props}
       >
         {children}
         <SheetPrimitive.Close data-slot="sheet-close" asChild>
-          <Button type="button" variant="ghost" size="icon" className="tw:absolute tw:top-3 tw:right-3" aria-label="关闭导航"><XIcon /></Button>
+          <Button type="button" variant="ghost" size="icon" className="tw:absolute tw:top-3 tw:right-3 tw:size-control" aria-label="关闭导航"><XIcon /></Button>
         </SheetPrimitive.Close>
       </SheetPrimitive.Content>
     </SheetPrimitive.Portal>

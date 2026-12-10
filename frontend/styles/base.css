@@ -5,7 +5,7 @@
     --tw-spacing-control: 44px;
     --tw-spacing-compact: 44px;
     --tw-spacing-row-action: 44px;
-    --tw-text-input: 16px;
+    --tw-text-control: 16px;
   }
 }
 
@@ -34,6 +34,8 @@ html:has(:is([data-slot="dialog-content"], [data-slot="sheet-content"], [data-sl
 
 button, input, select, textarea { font: inherit; color: inherit; }
 
+label { @apply tw:block tw:min-w-0 tw:text-body tw:text-[13px] tw:font-medium; }
+
 button { background: transparent; }
 
 button, select { @apply tw:cursor-pointer; }
@@ -51,8 +53,8 @@ h1, h2, h3, p, dl, dd, figure { @apply tw:m-0; }
 
 h1, h2, h3, strong { @apply tw:font-semibold; }
 
-h1 { @apply tw:text-[38px] tw:leading-[1.2]; }
+h1 { @apply tw:text-[32px] tw:leading-[1.25] tw:font-medium tw:wrap-anywhere; }
 
-h2 { @apply tw:text-[17px] tw:leading-[1.4]; }
+h2 { @apply tw:text-[18px] tw:leading-[1.35] tw:font-medium; }
 
 h3 { @apply tw:text-[16px]; }

@@ -30,7 +30,7 @@ function AlertTitle({
     <div
       data-slot="alert-title"
       className={cn(
-        "tw:col-start-2 tw:line-clamp-1 tw:min-h-4 tw:font-medium tw:tracking-tight",
+        "tw:col-start-2 tw:line-clamp-1 tw:min-h-4 tw:font-medium",
         className
       )}
       {...props}

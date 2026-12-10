@@ -12,7 +12,7 @@ function AlertDialogContent({ className, ...props }) {
       <AlertDialogPrimitive.Content
         data-slot="alert-dialog-content"
         className={cn(
-          "tw:fixed tw:top-1/2 tw:left-1/2 tw:z-50 tw:grid tw:w-[calc(100%-2rem)] tw:max-w-lg tw:max-h-[calc(100dvh-2rem)] tw:-translate-1/2 tw:gap-4 tw:overflow-y-auto tw:rounded-lg tw:border tw:bg-background tw:p-6 tw:shadow-lg tw:outline-none",
+          "tw:fixed tw:top-1/2 tw:left-1/2 tw:z-50 tw:grid tw:w-[calc(100%-2rem)] tw:max-w-lg tw:max-h-[calc(100dvh-2rem)] tw:-translate-1/2 tw:gap-4 tw:overflow-y-auto tw:rounded-overlay tw:border tw:bg-background tw:p-6 tw:shadow-overlay tw:outline-none",
           className,
         )}
         {...props}

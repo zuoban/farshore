@@ -2,7 +2,7 @@ import { cn } from "../../lib/utils.js";
 import { Button } from "./button.jsx";
 import { Input, inputProps } from "./input.jsx";
 
-const groupClass = "tw:relative tw:flex tw:min-h-control tw:w-full tw:min-w-0 tw:items-center tw:rounded-md tw:border tw:border-input tw:bg-background tw:shadow-xs tw:transition-[color,box-shadow] tw:has-[[data-slot=input-group-control]:focus-visible]:border-ring tw:has-[[data-slot=input-group-control]:focus-visible]:ring-[3px] tw:has-[[data-slot=input-group-control]:focus-visible]:ring-ring/50";
+const groupClass = "tw:relative tw:flex tw:min-h-control tw:w-full tw:min-w-0 tw:items-center tw:rounded-md tw:border tw:border-input tw:bg-background tw:transition-colors tw:has-[[data-slot=input-group-control]:focus-visible]:border-ring tw:has-[[data-slot=input-group-control]:focus-visible]:ring-[3px] tw:has-[[data-slot=input-group-control]:focus-visible]:ring-ring/50";
 const addonClass = "tw:flex tw:shrink-0 tw:items-center tw:gap-1 tw:px-2 tw:text-muted-foreground";
 const controlClass = "tw:min-h-[calc(var(--tw-spacing-control)-2px)] tw:flex-1 tw:rounded-none tw:border-0 tw:bg-transparent tw:shadow-none tw:focus-visible:ring-0";
 

@@ -35,12 +35,12 @@ function NavigationMenu({ className, current, onNavigate, onCommand, onLogout, l
   const shortcut = /Mac|iOS|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform || navigator.platform) ? "⌘K" : "Ctrl+K";
   return (
     <SidebarContent className={className} aria-label="工作台">
-      <Button className="secondary tw:justify-start" type="button" variant="outline"
+      <Button className="tw:min-h-compact tw:justify-start tw:text-body" type="button" variant="outline"
         aria-haspopup="dialog" aria-controls="command-palette" aria-keyshortcuts="Meta+K Control+K"
         onClick={(event) => onCommand(event.currentTarget)}>
         <SearchIcon className="icon" aria-hidden="true" />
         快捷操作
-        <Kbd className="tw:ms-auto tw:border-sidebar-line tw:bg-sidebar-panel tw:px-1.25 tw:text-[11px] tw:text-sidebar-muted" aria-hidden="true">{shortcut}</Kbd>
+        <Kbd className="tw:ms-auto tw:text-muted" aria-hidden="true">{shortcut}</Kbd>
       </Button>
       {groups.map(({ label, items }) => (
         <SidebarGroup key={label} aria-label={label}>
@@ -90,7 +90,7 @@ export function mountWorkspaceNavigation(container, actions) {
         <a href="#products" className="brand" aria-label="Farshore 远岸">
           <span className="brand-mark" aria-hidden="true" /><span>Farshore <small>远岸</small></span>
         </a>
-        <Button className="secondary command-mobile-trigger" type="button" variant="outline"
+        <Button className="command-mobile-trigger" type="button" variant="outline"
           aria-label="搜索快捷操作" aria-haspopup="dialog" aria-controls="command-palette"
           onClick={(event) => actions.onCommand(event.currentTarget)}>
           <SearchIcon className="icon" aria-hidden="true" />
@@ -102,16 +102,16 @@ export function mountWorkspaceNavigation(container, actions) {
           render();
         }}>
           <SheetTrigger asChild>
-            <Button className="nav-toggle secondary" type="button" variant="outline">
+            <Button className="nav-toggle" type="button" variant="outline">
               <span className="tw:sr-only">切换栏目：</span>
-              <span className="tw:truncate">{currentLabel}</span><ChevronDownIcon />
+              <span className="tw:truncate">{currentLabel}</span><ChevronDownIcon className="icon" aria-hidden="true" />
             </Button>
           </SheetTrigger>
           <SheetContent className="navigation-sheet" aria-describedby={undefined}
             onCloseAutoFocus={(event) => {
               if (!restoreFocus || !mobile.matches) event.preventDefault();
             }}>
-            <SheetTitle className="tw:pr-10 tw:leading-9 tw:font-semibold">工作台导航</SheetTitle>
+            <SheetTitle className="tw:pr-12 tw:text-lg tw:leading-9 tw:font-medium">工作台导航</SheetTitle>
             <NavigationMenu {...menuProps} className="tw:overflow-y-auto" />
           </SheetContent>
         </Sheet>
