@@ -1,21 +1,22 @@
 # Farshore 远岸
 
-Farshore 是一个单用户跨境商品工作台，使用 Go、Gin 和 SQLite。静态界面随二进制通过 `go:embed` 打包，无需单独构建前端。商品、分类、SKU、图片、市场配置和汇率均保存在同一个 SQLite 数据库中。
+Farshore 是一个单用户跨境商品工作台，使用 Go、Gin 和 SQLite。商品档案由 React 实现，前端构建产物随 Go 二进制一起打包。商品、分类、SKU、图片、市场配置和汇率均保存在同一个 SQLite 数据库中。
 
 桌面从左侧栏切换栏目；手机点顶部的当前栏目展开菜单，选择目的地或按 Esc 收起。
 
 ## 启动
 
-需要 Go 1.26 或更新版本。
+从源码开发和构建需要 Go 1.26 或更新版本，以及 Node.js 22.12 或更新版本。
 
 ```sh
+npm --prefix frontend ci
 make dev
 ```
 
 在浏览器打开 `http://127.0.0.1:8080`。构建单个可执行文件：
 
 ```sh
-CGO_ENABLED=0 go build -o farshore .
+make build
 ./farshore
 ```
 
@@ -40,9 +41,15 @@ ACCESS_CODE='替换为你自己的访问码' ./farshore
 
 ## 前端开发
 
-在仓库根目录运行 `make dev`，命令会自动设置 `DEV_MODE=true`。
-保存 `web/app.css` 后样式会原地更新，保留页面和表单状态。保存 `web/index.html` 或 `web/app.js` 后，浏览器会自动刷新页面。修改 Go 代码后需要重启服务。
-默认启动和 Docker 部署使用二进制内嵌的前端文件。
+在仓库根目录运行 `make dev`，命令会设置 `DEV_MODE=true` 并监听前端源码。
+保存 `web/app.css` 后样式会原地更新，保留页面和表单状态。修改 `frontend/` 下的 JavaScript 或 JSX 后会重新生成 `web/dist/app.js` 并刷新页面，修改 `web/index.html` 也会刷新页面。修改 Go 代码后需要重启服务。
+直接运行 `go test` 或 `go build` 前，先运行 `make frontend-build` 生成嵌入的脚本。Docker 镜像会在构建时生成该文件。部署后可直接运行二进制，运行环境无需 Node.js。
+
+## 工作台标签页
+
+点击菜单可打开或切换栏目标签。商品档案常驻，商品编辑、SKU 标签和采购单编辑在各自栏目内打开。切换标签会保留当前表单，关闭采购单标签会清空未保存的采购单表单。标签栏可横向滚动，键盘可用左右方向键切换，用 Delete 关闭当前可关闭的标签。
+
+关闭当前标签后会切换到右侧相邻标签，右侧没有标签时切换到左侧。刷新页面时根据当前链接打开对应栏目。
 
 ## 快捷操作
 

@@ -1,3 +1,5 @@
 /farshore
 /data/
 /.serena/
+/frontend/node_modules/
+/web/dist/

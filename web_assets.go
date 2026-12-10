@@ -10,6 +10,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const webBundle = "dist/app.js"
+
 func registerWebAssets(router *gin.Engine, devFiles fs.FS) error {
 	files := devFiles
 	if files == nil {
@@ -22,7 +24,7 @@ func registerWebAssets(router *gin.Engine, devFiles fs.FS) error {
 	for _, asset := range []struct{ route, file, mediaType string }{
 		{"/", "index.html", "text/html; charset=utf-8"},
 		{"/app.css", "app.css", "text/css; charset=utf-8"},
-		{"/app.js", "app.js", "text/javascript; charset=utf-8"},
+		{"/app.js", webBundle, "text/javascript; charset=utf-8"},
 	} {
 		content, err := fs.ReadFile(files, asset.file)
 		if err != nil {
@@ -59,7 +61,7 @@ func readDevPage(files fs.FS) ([]byte, webVersion, error) {
 	if err != nil {
 		return nil, webVersion{}, err
 	}
-	script, err := fs.ReadFile(files, "app.js")
+	script, err := fs.ReadFile(files, webBundle)
 	if err != nil {
 		return nil, webVersion{}, err
 	}

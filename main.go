@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-//go:embed web
+//go:embed web/index.html web/app.css web/dist/app.js web/dev-reload.js
 var webFiles embed.FS
 
 func main() {

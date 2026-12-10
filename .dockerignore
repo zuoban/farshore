@@ -3,7 +3,11 @@
 !go.mod
 !go.sum
 !*.go
+!frontend/
+!frontend/**
+frontend/node_modules/
 !web/
 !web/**
+web/dist/
 !fonts/
 !fonts/**

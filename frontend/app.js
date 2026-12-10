@@ -1,9 +1,19 @@
-"use strict";
+import { createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { Catalog } from "./catalog.jsx";
+import { WorkspaceTabs } from "./workspace-tabs.jsx";
 
 const byId = (id) => document.getElementById(id);
 const workspace = byId("workspace");
 const navToggle = byId("nav-toggle");
 const navMenu = byId("workspace-menu");
+const menuLinks = Array.from(navMenu.querySelectorAll("a[data-view]"));
+const tabLabels = new Map(menuLinks.map((link) => [link.dataset.view, {
+  label: link.textContent.trim(), icon: link.querySelector("use").getAttribute("href"),
+}]));
+const workspaceTabs = new Map();
+const tabsRoot = createRoot(byId("workspace-tabs"));
+let activeTab;
 const commandPalette = byId("command-palette");
 const commandSearch = byId("command-search");
 const commandList = byId("command-list");
@@ -43,7 +53,7 @@ function commandGroup(id, links) {
   return { list: byId(id), options };
 }
 const commandGroups = [
-  commandGroup("command-pages", navMenu.querySelectorAll("a[data-view]")),
+  commandGroup("command-pages", menuLinks),
   commandGroup("command-create", document.querySelectorAll('#products .page-header a[href="#products/new"], #purchase-orders .page-header a[href="#purchase-orders/new"]')),
 ];
 const recentCommandList = byId("command-recent");
@@ -79,11 +89,11 @@ const maxProfitLines = 100;
 let profitRequest = 0;
 const maxProductImageBytes = 48 * 1024 * 1024;
 const uploadUnits = 1024 * 1024;
-const productsPerPage = 50;
 const archiveSelection = new Set();
 const productImportDialog = byId("product-import-dialog");
 const productImportForm = byId("product-import-form");
 let archiveAction = "";
+let catalogRoot;
 const quoteRateSources = {
   fixed: "固定汇率", manual: "手填汇率", manual_fallback: "手填备用", coinbase: "Coinbase", unavailable: "缺少汇率",
 };
@@ -110,7 +120,7 @@ const shippingMarkState = { items: new Map(), editing: null, sequence: 0 };
 const mcpState = { source: "", token: "", busy: false, failed: false, sequence: 0 };
 const state = {
   products: [], categories: [], markets: [], rates: [], view: "products", canonicalHash: "#products",
-  categoryId: 0, marketId: 0, rateRequest: 0, syncingRates: false, productRequest: 0, productPage: 0,
+  categoryId: 0, marketId: 0, rateRequest: 0, syncingRates: false, productRequest: 0,
   productImages: new Map(), selectedProduct: 0, selectedSKU: "", quoteRequest: 0,
 };
 const numbers = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 8 });
@@ -219,6 +229,8 @@ async function request(path, options = {}, responseType = "json") {
 
 async function showLogin() {
   archiveSelection.clear();
+  catalogRoot?.unmount();
+  catalogRoot = undefined;
   productImportDialog.close();
   closeCommandPalette();
   recentCommands.length = 0;
@@ -227,6 +239,9 @@ async function showLogin() {
   commandSearch.value = "";
   dialogOpenRequest++;
   workspace.hidden = true;
+  workspaceTabs.clear();
+  activeTab = undefined;
+  tabsRoot.render(null);
   shippingMarkState.sequence++;
   shippingMarkState.items.clear();
   shippingMarkState.editing = null;
@@ -241,7 +256,6 @@ async function showLogin() {
   byId("mcp-token").type = "password";
   renderMCP();
   state.products = [];
-  state.productPage = 0;
   state.categories = [];
   state.markets = [];
   state.rates = [];
@@ -249,7 +263,6 @@ async function showLogin() {
   state.selectedSKU = "";
   resetOrderProfit();
   resetPurchases();
-  byId("product-rows").replaceChildren();
   byId("category-rows").replaceChildren();
   byId("market-rows").replaceChildren();
   byId("rate-rows").replaceChildren();
@@ -292,6 +305,45 @@ function setNavExpanded(open) {
   navToggle.setAttribute("aria-expanded", String(open));
 }
 
+function renderWorkspaceTabs() {
+  const tabs = Array.from(workspaceTabs, ([view, { panel }]) => ({ view, panel, ...tabLabels.get(view) }));
+  tabsRoot.render(createElement(WorkspaceTabs, { tabs, active: activeTab, onOpen: openWorkspaceTab, onClose: closeWorkspaceTab }));
+}
+
+function isPlainClick(event) {
+  return event.button === 0 && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+}
+
+function returnToProductList() {
+  workspaceTabs.set("products", { href: "#products", panel: "products" });
+  closeProductEditor();
+}
+
+function openWorkspaceTab(view, focusHeading = false) {
+  const href = workspaceTabs.get(view)?.href ?? `#${view}`;
+  if (activeTab === view && href === location.hash) {
+    setNavExpanded(false);
+    if (focusHeading) byId(`${state.view}-title`).focus({ preventScroll: true });
+    return;
+  }
+  if (href !== location.hash) history.pushState(null, "", href);
+  navigate(focusHeading);
+  if (!focusHeading) window.scrollTo(0, 0);
+}
+
+function closeWorkspaceTab(view) {
+  const tabs = Array.from(workspaceTabs.keys());
+  const index = tabs.indexOf(view);
+  if (index <= 0) return;
+  workspaceTabs.delete(view);
+  if (view === "purchase-orders") resetPurchases();
+  if (view === "order-profit") resetOrderProfit();
+  const next = view === activeTab ? (tabs[index + 1] ?? tabs[index - 1]) : activeTab;
+  byId(`workspace-tab-${next}`).focus({ preventScroll: true });
+  if (view === activeTab) openWorkspaceTab(next);
+  else renderWorkspaceTabs();
+}
+
 function navigate(focusHeading = false) {
   closeCommandPalette();
   setNavExpanded(false);
@@ -299,21 +351,39 @@ function navigate(focusHeading = false) {
   const productRoute = hash.match(/^products\/(?:new(\?from=pricing)?|([1-9]\d*)\/edit)$/);
   const purchaseRoute = hash.match(/^purchase-orders\/(new|[1-9]\d*)$/);
   const labelRoute = hash.match(/^products\/([1-9]\d*)\/labels$/);
-  closeProductEditor();
-  clearSKULabels();
   purchaseSkuDialog.close();
   productImportDialog.close();
-  purchaseState.editorRequest++;
   const routedView = productRoute ? "product-editor" : purchaseRoute ? "purchase-editor" : labelRoute ? "sku-labels" : null;
   state.view = routedView || (views.has(hash) && !hash.endsWith("-editor") && hash !== "sku-labels" ? hash : "products");
   state.canonicalHash = `#${routedView ? hash.split("?", 1)[0] : state.view}`;
-  notice();
-  if (productRoute) openProductEditor(hash, Number(productRoute[2]) || 0, Boolean(productRoute[1]));
-  if (purchaseRoute) openPurchaseEditor(purchaseRoute[1]);
-  if (labelRoute) openSKULabels(labelRoute[1]);
-  for (const view of views) byId(view).hidden = view !== state.view;
   const navView = productRoute || labelRoute ? "products" : purchaseRoute ? "purchase-orders" : state.view;
-  for (const link of navMenu.querySelectorAll("[data-view]")) {
+  const href = `#${routedView ? hash : navView}`;
+  const revisit = activeTab !== navView && workspaceTabs.get(navView)?.href === href;
+  if (activeTab === "products" && navView !== "products") {
+    cancelSKUDrag();
+    flushProductDraft();
+  }
+  if (!workspaceTabs.has("products")) workspaceTabs.set("products", { href: "#products", panel: "products" });
+  activeTab = navView;
+  workspaceTabs.set(navView, { href, panel: state.view });
+  renderWorkspaceTabs();
+  notice();
+  if (navView === "products" && !revisit) {
+    closeProductEditor();
+    clearSKULabels();
+    if (productRoute) openProductEditor(hash, Number(productRoute[2]) || 0, Boolean(productRoute[1]));
+    if (labelRoute) openSKULabels(labelRoute[1]);
+  }
+  if (navView === "purchase-orders" && !revisit) {
+    purchaseState.editorRequest++;
+    if (purchaseRoute) openPurchaseEditor(purchaseRoute[1]);
+  }
+  for (const view of views) {
+    const panel = byId(view);
+    panel.setAttribute("role", "tabpanel");
+    panel.hidden = view !== state.view;
+  }
+  for (const link of menuLinks) {
     if (link.dataset.view === navView) {
       link.setAttribute("aria-current", "page");
       byId("nav-current").textContent = link.textContent;
@@ -326,7 +396,7 @@ function navigate(focusHeading = false) {
     window.scrollTo(0, 0);
   }
   render();
-  if (focusHeading && ["products", "pricing", "order-profit"].includes(state.view)) refreshProducts();
+  if ((focusHeading || revisit) && ["products", "pricing", "order-profit"].includes(state.view)) refreshProducts();
   if (state.view === "order-profit") clearOrderProfitResult();
   if (state.view === "purchase-orders") loadPurchaseOrders();
   if (state.view === "purchase-editor") refreshProducts();
@@ -500,166 +570,43 @@ async function copyMCPField(field) {
   }
 }
 
-function searchCatalog(query, categoryName) {
-  if (!query) return { items: state.products };
-  const terms = query.split(/\s+/);
-  const skuMatches = new Map();
-  const items = state.products.filter((item) => {
-    const name = item.name.toLowerCase();
-    const category = categoryName(item).toLowerCase();
-    const remaining = terms.filter((term) => !name.includes(term) && !category.includes(term));
-    // A product-level match needs no variant choice, unless the query is a SKU code.
-    if (!remaining.length && !item.skus.some((sku) => sku.code.toLowerCase() === query)) return true;
-    const required = remaining.length ? remaining : terms;
-    const matches = item.skus.filter((sku) => {
-      const code = sku.code.toLowerCase();
-      const variant = sku.name.toLowerCase();
-      return required.every((term) => code.includes(term) || variant.includes(term));
-    });
-    if (!matches.length) return false;
-    skuMatches.set(item.id, matches);
-    return true;
-  });
-  return { items, skuMatches };
-}
-
-function catalogSkuChoice(item, matches, query, quote) {
-  const field = node("div", undefined, "catalog-match");
-  field.append(node("small", `匹配 SKU：${matches.length} / ${item.skus.length}`));
-  const choose = (code) => {
-    quote.disabled = !code;
-    quote.dataset.sku = code;
-    quote.setAttribute("aria-label", code ? `查看 ${item.name} ${code} 的定价` : `请先选择 ${item.name} 要定价的 SKU`);
-  };
-  if (matches.length === 1) {
-    const [sku] = matches;
-    const caption = node("span");
-    appendSKUCaption(caption, sku.code, sku.name);
-    field.append(caption);
-    choose(sku.code);
-  } else {
-    const control = node("span", undefined, "select-control");
-    const select = node("select");
-    select.setAttribute("aria-label", `${item.name}：选择要定价的 SKU`);
-    const prompt = new Option("选择要定价的 SKU", "", true, true);
-    prompt.disabled = true;
-    select.add(prompt);
-    for (const sku of matches) {
-      const option = skuOption(sku);
-      select.add(option);
-      if (sku.code.toLowerCase() === query) option.selected = true;
-    }
-    choose(select.value);
-    select.addEventListener("change", () => choose(select.value));
-    control.append(select, icon("chevron-down"));
-    field.append(control);
-  }
-  return field;
-}
-
 function renderProducts() {
-  const search = byId("product-search").value.trim().toLowerCase();
-  const categoryNames = new Map(state.categories.map((item) => [item.id, item.name]));
-  const categoryName = (item) => categoryNames.get(item.categoryId) ?? item.category;
-  const { items, skuMatches } = searchCatalog(search, categoryName);
-  byId("metric-products").textContent = numbers.format(state.products.length);
-  byId("metric-skus").textContent = numbers.format(state.products.reduce((count, item) => count + item.skus.length, 0));
-  byId("metric-markets").textContent = numbers.format(state.markets.length);
-  byId("product-list-label").textContent = search ? "匹配商品" : "全部商品";
-  byId("product-count").textContent = `${numbers.format(items.length)} 项`;
-  const pages = Math.ceil(items.length / productsPerPage);
-  state.productPage = Math.max(0, Math.min(state.productPage, pages - 1));
-  const first = state.productPage * productsPerPage;
-  const rows = document.createDocumentFragment();
-  for (const item of items.slice(first, first + productsPerPage)) {
-    const row = node("tr");
-    const name = node("label", undefined, "product-name product-check");
-    const choice = node("input");
-    choice.type = "checkbox";
-    choice.name = "archive-product";
-    choice.value = item.id;
-    choice.checked = archiveSelection.has(item.id);
-    choice.setAttribute("aria-label", `选择 ${item.name}`);
-    name.append(choice);
-    if (item.coverId) {
-      const cover = node("img", undefined, "thumbnail");
-      cover.src = `/api/images/${item.coverId}`;
-      cover.alt = "";
-      cover.loading = "lazy";
-      name.append(cover);
-    } else {
-      const placeholder = node("span", undefined, "thumbnail");
-      placeholder.append(icon("package"));
-      name.append(placeholder);
-    }
-    name.append(node("strong", item.name));
-    rowHeading(row, name);
-    cell(row, categoryName(item) || "—");
-    const quote = button("定价", "quote-product", item.id);
-    quote.setAttribute("aria-label", `查看 ${item.name} 的定价`);
-    const matches = skuMatches?.get(item.id);
-    cell(row, matches ? catalogSkuChoice(item, matches, search, quote) : numbers.format(item.skus.length));
-    const updated = node("time", dates.format(item.updatedAt));
-    updated.dateTime = new Date(item.updatedAt).toISOString();
-    cell(row, updated);
-    const actions = row.insertCell();
-    const edit = node("a", "编辑", "button text-button");
-    edit.href = `#products/${item.id}/edit`;
-    const copy = button("复制", "copy-product", item.id);
-    edit.setAttribute("aria-label", `编辑 ${item.name}`);
-    copy.setAttribute("aria-label", `复制 ${item.name}`);
-    actions.append(edit, copy, quote);
-    rows.append(row);
-  }
-  renderRows("product-rows", rows);
-  updateArchiveControls();
-  byId("product-table").hidden = !items.length;
-  byId("product-pages").hidden = pages <= 1;
-  byId("product-page-label").textContent = `${state.productPage + 1} / ${pages}`;
-  byId("previous-products").disabled = state.productPage === 0;
-  byId("next-products").disabled = state.productPage >= pages - 1;
-  const empty = byId("products-empty");
-  empty.hidden = Boolean(items.length);
-  empty.classList.toggle("is-searching", Boolean(search));
-  byId("products-empty-title").textContent = search ? "没有匹配的商品" : "还没有商品";
-  byId("products-empty-text").textContent = search ? "试试减少关键词，或换个商品名称、分类或 SKU 编码" : "先填写商品资料和箱规，再为每个 SKU 录入采购成本";
-  byId("empty-new-product").hidden = Boolean(search);
-  byId("clear-product-search").hidden = !search;
-}
-
-function archiveChoices() {
-  return byId("product-rows").querySelectorAll('input[name="archive-product"]');
-}
-
-function recordArchiveChoice(choice) {
-  const id = Number(choice.value);
-  if (choice.checked) archiveSelection.add(id);
-  else archiveSelection.delete(id);
-}
-
-function updateArchiveControls() {
-  const choices = archiveChoices();
-  let checked = 0;
-  for (const choice of choices) if (choice.checked) checked++;
-  const page = byId("select-product-page");
-  page.disabled = !choices.length;
-  page.checked = choices.length > 0 && checked === choices.length;
-  page.indeterminate = checked > 0 && checked < choices.length;
-  const count = archiveSelection.size;
-  byId("product-selection-tools").hidden = !choices.length && !count;
-  byId("clear-product-selection").hidden = !count;
-  const download = byId("export-products");
-  download.disabled = !count || Boolean(archiveAction);
-  download.textContent = archiveAction === "export" ? "正在导出…" : count ? `导出所选 ZIP（${count}）` : "导出所选 ZIP";
   const upload = byId("import-products");
   upload.disabled = Boolean(archiveAction);
   upload.textContent = archiveAction === "import" ? "正在导入…" : "导入 ZIP";
+  if (workspace.hidden) return;
+  catalogRoot ??= createRoot(byId("catalog"));
+  catalogRoot.render(createElement(Catalog, {
+    products: state.products,
+    categories: state.categories,
+    marketCount: state.markets.length,
+    selection: new Set(archiveSelection),
+    archiveAction,
+    onSelect(ids, checked) {
+      for (const id of ids) {
+        if (checked) archiveSelection.add(id);
+        else archiveSelection.delete(id);
+      }
+      renderProducts();
+    },
+    onClearSelection() {
+      archiveSelection.clear();
+      renderProducts();
+    },
+    onExport: transferProducts,
+    onCopy: copyProduct,
+    onQuote(id, code) {
+      state.selectedProduct = id;
+      state.selectedSKU = code;
+      location.hash = "pricing";
+    },
+  }));
 }
 
 async function transferProducts(archive) {
   if (archiveAction || (!archive && !archiveSelection.size)) return;
   archiveAction = archive ? "import" : "export";
-  updateArchiveControls();
+  renderProducts();
   try {
     if (archive) {
       const { created, overwritten, skipped, imported } = await request("/products/import", { method: "POST", body: archive });
@@ -682,7 +629,7 @@ async function transferProducts(archive) {
     if (!workspace.hidden) notice(error.message, true);
   } finally {
     archiveAction = "";
-    updateArchiveControls();
+    renderProducts();
   }
 }
 
@@ -1396,7 +1343,11 @@ async function savePurchase(event) {
     if (sequence !== purchaseState.editorRequest) return;
     purchaseState.savedID = result.id;
     const hash = `#purchase-orders/${result.id}`;
-    if (hash === location.hash) navigate();
+    if (activeTab !== "purchase-orders") {
+      workspaceTabs.set("purchase-orders", { href: hash, panel: "purchase-editor" });
+      purchaseState.editorRequest++;
+      openPurchaseEditor(String(result.id));
+    } else if (hash === location.hash) navigate();
     else location.hash = hash;
   } catch (error) {
     if (sequence === purchaseState.editorRequest) purchaseStatus(status, error.message, true);
@@ -2089,7 +2040,8 @@ async function writeProductDraft(key, value) {
     if (unsavedDrafts.get(key) === value) unsavedDrafts.delete(key);
     return true;
   } catch {
-    if (value !== undefined && unsavedDrafts.get(key) === value && productEditor?.draftKey === key && !workspace.hidden) {
+    if (value !== undefined && unsavedDrafts.get(key) === value && productEditor?.draftKey === key &&
+        state.view === "product-editor" && !workspace.hidden) {
       notice("草稿暂存在当前页面，无法保存到浏览器", true);
     }
     return false;
@@ -2395,6 +2347,17 @@ commandList.addEventListener("click", (event) => {
 });
 
 navToggle.addEventListener("click", () => setNavExpanded(navToggle.getAttribute("aria-expanded") !== "true"));
+navMenu.addEventListener("click", (event) => {
+  const link = event.target.closest("a[data-view]");
+  if (!link || !isPlainClick(event)) return;
+  event.preventDefault();
+  openWorkspaceTab(link.dataset.view, true);
+});
+for (const id of ["product-back", "product-cancel"]) {
+  byId(id).addEventListener("click", (event) => {
+    if (isPlainClick(event) && productEditor?.returnHref === "#pricing") returnToProductList();
+  });
+}
 const sidebar = navMenu.closest(".sidebar");
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || navToggle.getAttribute("aria-expanded") !== "true") return;
@@ -2422,7 +2385,6 @@ document.addEventListener("click", (event) => {
   }
   const id = Number(target.dataset.id);
   switch (target.dataset.action) {
-    case "copy-product": copyProduct(id, target); break;
     case "new-category": openDialog(categoryDialog, prepareCategory); break;
     case "edit-category": openDialog(categoryDialog, prepareCategory, state.categories.find((item) => item.id === id)); break;
     case "new-shipping-mark": openDialog(shippingMarkDialog, prepareShippingMark); break;
@@ -2431,11 +2393,6 @@ document.addEventListener("click", (event) => {
     case "edit-market": openDialog(marketDialog, prepareMarket, state.markets.find((item) => item.id === id)); break;
     case "new-rate": openDialog(rateDialog, prepareRate); break;
     case "edit-rate": openDialog(rateDialog, prepareRate, state.rates.find((rate) => rate.currency === target.dataset.id)); break;
-    case "quote-product":
-      state.selectedProduct = id;
-      state.selectedSKU = target.dataset.sku ?? "";
-      location.hash = "pricing";
-      break;
   }
 });
 
@@ -2537,7 +2494,7 @@ function imageError(file) {
 
 for (const type of ["dragover", "drop"]) {
   document.addEventListener(type, (event) => {
-    if (event.defaultPrevented || !productEditor || productForm.hidden || !isFileDrag(event)) return;
+    if (event.defaultPrevented || state.view !== "product-editor" || productForm.hidden || !isFileDrag(event)) return;
     event.preventDefault();
     if (event.type === "dragover") event.dataTransfer.dropEffect = "none";
   });
@@ -2585,8 +2542,10 @@ function mutateProduct(mutation, success, selectForPricing = false) {
         editor.deleted = error.status === 404;
         writeProductDraft(editor.draftKey, readProductDraft());
         renderProductConflict(editor);
-        window.scrollTo(0, 0);
-        byId("product-conflict").querySelector("button:not([hidden])")?.focus({ preventScroll: true });
+        if (state.view === "product-editor") {
+          window.scrollTo(0, 0);
+          byId("product-conflict").querySelector("button:not([hidden])")?.focus({ preventScroll: true });
+        }
       }
       throw error;
     }
@@ -2603,17 +2562,24 @@ function mutateProduct(mutation, success, selectForPricing = false) {
     const draftCleared = await writeProductDraft(editor.draftKey);
     if (!item && editor.backup) await writeProductDraft(editor.backupKey);
     if (workspace.hidden) return;
-    if (editor === productEditor && location.hash === `#${editor.hash}`) {
+    if (editor === productEditor) {
       if (selectForPricing && editor.returnHref === "#pricing") {
         state.selectedProduct = item.id;
         state.selectedSKU = "";
       }
-      history.replaceState(null, "", editor.returnHref);
-      navigate(true);
-      notice(draftCleared ? success : `${success}，但无法清除此浏览器中的表单草稿`, !draftCleared);
-    } else {
-      render();
+      if (location.hash === `#${editor.hash}`) {
+        returnToProductList();
+        history.replaceState(null, "", editor.returnHref);
+        navigate(true);
+        notice(draftCleared ? success : `${success}，但无法清除此浏览器中的表单草稿`, !draftCleared);
+        return;
+      }
+      if (activeTab !== "products") {
+        returnToProductList();
+        renderWorkspaceTabs();
+      }
     }
+    render();
   }).finally(() => {
     sections.inert = false;
     productMutation = undefined;
@@ -2973,25 +2939,6 @@ purchaseForm.addEventListener("input", (event) => {
   if (event.target.name === "unitPrice" || event.target.name === "quantity") updatePurchaseTotal();
 });
 purchaseForm.addEventListener("submit", savePurchase);
-byId("product-rows").addEventListener("change", (event) => {
-  if (event.target.name !== "archive-product") return;
-  recordArchiveChoice(event.target);
-  updateArchiveControls();
-});
-byId("select-product-page").addEventListener("change", (event) => {
-  for (const choice of archiveChoices()) {
-    choice.checked = event.target.checked;
-    recordArchiveChoice(choice);
-  }
-  updateArchiveControls();
-});
-byId("clear-product-selection").addEventListener("click", () => {
-  archiveSelection.clear();
-  for (const choice of archiveChoices()) choice.checked = false;
-  updateArchiveControls();
-  (byId("select-product-page").disabled ? byId("product-search") : byId("select-product-page")).focus();
-});
-byId("export-products").addEventListener("click", () => transferProducts());
 byId("import-products").addEventListener("click", () => byId("product-archive-file").click());
 byId("product-archive-file").addEventListener("change", (event) => {
   const [file] = event.target.files;
@@ -3008,25 +2955,6 @@ productImportForm.addEventListener("submit", (event) => {
 productImportDialog.addEventListener("close", () => {
   productImportForm.reset();
   byId("product-import-filename").textContent = "";
-});
-byId("product-search").addEventListener("input", () => {
-  state.productPage = 0;
-  renderProducts();
-});
-byId("previous-products").addEventListener("click", () => {
-  state.productPage--;
-  renderProducts();
-});
-byId("next-products").addEventListener("click", () => {
-  state.productPage++;
-  renderProducts();
-});
-byId("clear-product-search").addEventListener("click", () => {
-  const search = byId("product-search");
-  search.value = "";
-  search.focus();
-  state.productPage = 0;
-  renderProducts();
 });
 window.addEventListener("hashchange", () => {
   if (!workspace.hidden) navigate(true);

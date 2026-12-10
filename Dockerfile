@@ -1,3 +1,11 @@
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS frontend
+
+WORKDIR /src/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
+
 FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS build
 
 WORKDIR /src
@@ -6,6 +14,7 @@ RUN go mod download
 
 COPY *.go ./
 COPY web/ ./web/
+COPY --from=frontend /src/web/dist/app.js ./web/dist/app.js
 COPY fonts/ ./fonts/
 ARG TARGETOS
 ARG TARGETARCH

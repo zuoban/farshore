@@ -1,0 +1,18 @@
+{
+  "name": "farshore-frontend",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "build": "rolldown -c"
+  },
+  "dependencies": {
+    "react": "19.2.4",
+    "react-dom": "19.2.4"
+  },
+  "devDependencies": {
+    "rolldown": "1.2.14"
+  }
+}

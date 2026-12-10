@@ -30,7 +30,7 @@ func TestWebAssetReload(t *testing.T) {
 	files := fstest.MapFS{
 		"index.html": {Data: []byte("<html><head></head><body>Before</body></html>")},
 		"app.css":    {Data: []byte("body { color: red; }")},
-		"app.js":     {Data: []byte("window.ready = true;")},
+		webBundle:    {Data: []byte("window.ready = true;")},
 	}
 	data, err := openStore(filepath.Join(t.TempDir(), "web.sqlite"))
 	if err != nil {
@@ -88,12 +88,12 @@ func TestWebAssetReload(t *testing.T) {
 		style.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("development stylesheet should serve current file contents without caching")
 	}
-	files["app.js"].Data = []byte("window.ready = false;")
+	files[webBundle].Data = []byte("window.ready = false;")
 	scripted := version()
 	if scripted.Page == styled.Page || scripted.CSS != styled.CSS {
 		t.Fatal("JavaScript edits should only change the page version")
 	}
-	if script := get(dev, "/app.js", http.StatusOK); !bytes.Equal(script.Body.Bytes(), files["app.js"].Data) {
+	if script := get(dev, "/app.js", http.StatusOK); !bytes.Equal(script.Body.Bytes(), files[webBundle].Data) {
 		t.Fatal("development script should serve current file contents")
 	}
 	files["index.html"].Data = []byte("<html><head></head><body>After</body></html>")
