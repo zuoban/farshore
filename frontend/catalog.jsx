@@ -1,12 +1,19 @@
-import React, { useRef, useState } from "react";
+import { ArrowRightIcon, GlobeIcon, ListIcon, PackageIcon, SearchIcon } from "lucide-react";
+import React, { useId, useRef, useState } from "react";
+import { Badge } from "./components/ui/badge.jsx";
+import { Button } from "./components/ui/button.jsx";
+import { Card } from "./components/ui/card.jsx";
+import { Checkbox } from "./components/ui/checkbox.jsx";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "./components/ui/empty.jsx";
+import { FieldLabel } from "./components/ui/field.jsx";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "./components/ui/input-group.jsx";
+import { NativeSelect, NativeSelectOption } from "./components/ui/native-select.jsx";
+import { Pagination } from "./components/ui/pagination.jsx";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table.jsx";
 
 const pageSize = 50;
 const numbers = new Intl.NumberFormat("zh-CN");
 const dates = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium" });
-
-function Icon({ name }) {
-  return <svg className="icon" aria-hidden="true"><use href={`#icon-${name}`} /></svg>;
-}
 
 function catalogEntries(products, categories, query) {
   const names = new Map(categories.map(({ id, name }) => [id, name]));
@@ -33,21 +40,21 @@ function catalogEntries(products, categories, query) {
   return entries;
 }
 
-function Metric({ icon, label, value }) {
+function Metric({ icon: Icon, label, value }) {
   return (
-    <div>
-      <dt><span className="metric-icon"><Icon name={icon} /></span>{label}</dt>
+    <Card>
+      <dt><span className="metric-icon"><Icon className="icon" aria-hidden="true" /></span>{label}</dt>
       <dd>{numbers.format(value)}</dd>
-    </div>
+    </Card>
   );
 }
 
-function TableCell({ label, numeric, children }) {
+function LabeledCell({ label, numeric, children }) {
   return (
-    <td role="cell" className={numeric ? "numeric" : undefined}>
+    <TableCell role="cell" className={numeric ? "numeric" : undefined}>
       <span className="table-label" aria-hidden="true">{label}</span>
       {children}
-    </td>
+    </TableCell>
   );
 }
 
@@ -62,15 +69,12 @@ function SKUChoice({ product, matches, code, setCode }) {
           {matches[0].name !== matches[0].code && ` · ${matches[0].name}`}
         </span>
       ) : (
-        <span className="select-control">
-          <select aria-label={`${product.name}：选择要定价的 SKU`} value={code} onChange={(event) => setCode(event.target.value)}>
-            <option value="" disabled>选择要定价的 SKU</option>
-            {matches.map((sku) => (
-              <option key={sku.code} value={sku.code}>{sku.code}{sku.name !== sku.code && ` · ${sku.name}`}</option>
-            ))}
-          </select>
-          <Icon name="chevron-down" />
-        </span>
+        <NativeSelect aria-label={`${product.name}：选择要定价的 SKU`} value={code} onChange={(event) => setCode(event.target.value)}>
+          <NativeSelectOption value="" disabled>选择要定价的 SKU</NativeSelectOption>
+          {matches.map((sku) => (
+            <NativeSelectOption key={sku.code} value={sku.code}>{sku.code}{sku.name !== sku.code && ` · ${sku.name}`}</NativeSelectOption>
+          ))}
+        </NativeSelect>
       )}
     </div>
   );
@@ -78,53 +82,62 @@ function SKUChoice({ product, matches, code, setCode }) {
 
 function ProductRow({ entry, query, selected, onSelect, onCopy, onQuote }) {
   const { product, category, matches } = entry;
+  const checkboxId = useId();
   const [pickedCode, setCode] = useState("");
   const defaultCode = matches?.length === 1 ? matches[0].code : matches?.find((sku) => sku.code.toLowerCase() === query)?.code;
   const code = (matches?.some((sku) => sku.code === pickedCode) ? pickedCode : defaultCode) ?? "";
   const canQuote = !matches || Boolean(code);
   return (
-    <tr role="row" data-selected={selected}>
-      <th role="rowheader" scope="row" className="row-heading">
-        <label className="product-name product-check">
-          <input type="checkbox" name="archive-product" value={product.id} checked={selected}
-            aria-label={`选择 ${product.name}`} onChange={(event) => onSelect([product.id], event.target.checked)} />
+    <TableRow role="row" data-state={selected ? "selected" : undefined}>
+      <TableHead role="rowheader" scope="row" className="row-heading">
+        <FieldLabel className="product-name product-check tw:w-full" htmlFor={checkboxId}>
+          <Checkbox id={checkboxId} checked={selected} aria-label={`选择 ${product.name}`}
+            onCheckedChange={(checked) => onSelect([product.id], checked)} />
           {product.coverId ? (
             <img className="thumbnail" src={`/api/images/${product.coverId}`} alt="" loading="lazy" />
           ) : (
-            <span className="thumbnail"><Icon name="package" /></span>
+            <span className="thumbnail"><PackageIcon className="icon" aria-hidden="true" /></span>
           )}
           <strong>{product.name}</strong>
-        </label>
-      </th>
-      <TableCell label="分类"><span className="category-chip">{category || "未分类"}</span></TableCell>
-      <TableCell label="SKU" numeric><SKUChoice product={product} matches={matches} code={code} setCode={setCode} /></TableCell>
-      <TableCell label="最近更新">
+        </FieldLabel>
+      </TableHead>
+      <LabeledCell label="分类">
+        <Badge variant="secondary" className="tw:max-w-full tw:whitespace-normal tw:wrap-anywhere">
+          {category || "未分类"}
+        </Badge>
+      </LabeledCell>
+      <LabeledCell label="SKU" numeric><SKUChoice product={product} matches={matches} code={code} setCode={setCode} /></LabeledCell>
+      <LabeledCell label="最近更新">
         <time dateTime={new Date(product.updatedAt).toISOString()}>{dates.format(product.updatedAt)}</time>
-      </TableCell>
-      <td role="cell" className="row-actions">
-        <a className="button text-button" href={`#products/${product.id}/edit`} aria-label={`编辑 ${product.name}`}>编辑</a>
-        <button type="button" className="button text-button" aria-label={`复制 ${product.name}`}
-          onClick={(event) => onCopy(product.id, event.currentTarget)}>复制</button>
-        <button type="button" className="button catalog-quote" disabled={!canQuote}
+      </LabeledCell>
+      <TableCell role="cell" className="row-actions">
+        <Button asChild size="sm" variant="ghost"><a href={`#products/${product.id}/edit`} aria-label={`编辑 ${product.name}`}>编辑</a></Button>
+        <Button type="button" size="sm" variant="ghost" busyIndicator aria-label={`复制 ${product.name}`}
+          onClick={(event) => onCopy(product.id, event.currentTarget)}>复制</Button>
+        <Button type="button" size="sm" variant="secondary" className="catalog-quote" disabled={!canQuote}
           aria-label={canQuote ? `查看 ${product.name}${code ? ` ${code}` : ""} 的定价` : `请先选择 ${product.name} 要定价的 SKU`}
-          onClick={() => onQuote(product.id, code)}>定价<Icon name="arrow" /></button>
-      </td>
-    </tr>
+          onClick={() => onQuote(product.id, code)}>定价<ArrowRightIcon className="icon" aria-hidden="true" /></Button>
+      </TableCell>
+    </TableRow>
   );
 }
 
 function CatalogEmpty({ query, clearSearch }) {
   return (
-    <div className="empty catalog-empty">
-      <span className="empty-icon"><Icon name={query ? "search" : "package"} /></span>
-      <h3>{query ? "没有匹配的商品" : "还没有商品"}</h3>
-      <p>{query ? "试试减少关键词，或换个商品名称、分类或 SKU 编码" : "建立商品档案后，即可录入 SKU 成本、管理箱规和计算报价"}</p>
-      {query ? (
-        <button type="button" className="button secondary" onClick={clearSearch}>清除搜索</button>
-      ) : (
-        <a className="button secondary" href="#products/new">添加第一个商品<Icon name="arrow" /></a>
-      )}
-    </div>
+    <Empty className="catalog-empty">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">{query ? <SearchIcon className="icon" /> : <PackageIcon className="icon" />}</EmptyMedia>
+        <EmptyTitle>{query ? "没有匹配的商品" : "还没有商品"}</EmptyTitle>
+        <EmptyDescription>{query ? "试试减少关键词，或换个商品名称、分类或 SKU 编码" : "建立商品档案后，即可录入 SKU 成本、管理箱规和计算报价"}</EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent className="tw:mt-2">
+        {query ? (
+          <Button type="button" variant="outline" onClick={clearSearch}>清除搜索</Button>
+        ) : (
+          <Button asChild variant="outline"><a href="#products/new">添加第一个商品<ArrowRightIcon className="icon" aria-hidden="true" /></a></Button>
+        )}
+      </EmptyContent>
+    </Empty>
   );
 }
 
@@ -140,6 +153,7 @@ export function Catalog({ products, categories, marketCount, selection, archiveA
   if (page !== currentPage) setPage(currentPage);
   const visible = entries.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
   const selectedOnPage = visible.filter(({ product }) => selection.has(product.id)).length;
+  const allChecked = selectedOnPage ? selectedOnPage === visible.length || "indeterminate" : false;
   const setQuery = (text) => {
     setPage(0);
     setSearch(text);
@@ -147,71 +161,65 @@ export function Catalog({ products, categories, marketCount, selection, archiveA
   return (
     <>
       <dl className="metrics catalog-metrics">
-        <Metric icon="package" label="商品总数" value={products.length} />
-        <Metric icon="category" label="SKU 总数" value={products.reduce((count, item) => count + item.skus.length, 0)} />
-        <Metric icon="globe" label="已配置市场平台" value={marketCount} />
+        <Metric icon={PackageIcon} label="商品总数" value={products.length} />
+        <Metric icon={ListIcon} label="SKU 总数" value={products.reduce((count, item) => count + item.skus.length, 0)} />
+        <Metric icon={GlobeIcon} label="已配置市场平台" value={marketCount} />
       </dl>
-      <div className="surface catalog-surface">
+      <Card className="catalog-surface">
         <div className="surface-bar">
           <h2 id="product-list-title">
-            {query ? "匹配商品" : "全部商品"}<span className="count" aria-live="polite">{numbers.format(entries.length)} 项</span>
+            {query ? "匹配商品" : "全部商品"}<Badge variant="secondary" className="tw:ml-2 tw:border-0 tw:text-[13px] tw:text-muted tw:tabular-nums" aria-live="polite">{numbers.format(entries.length)} 项</Badge>
           </h2>
-          <label className="search catalog-search">
-            <Icon name="search" />
-            <input id="product-search" ref={searchField} type="search" value={search} aria-label="搜索商品"
+          <InputGroup className="tw:w-[min(100%,320px)] tw:bg-rail tw:max-[480px]:w-full">
+            <InputGroupAddon className="tw:pl-3 tw:pr-0" aria-hidden="true"><SearchIcon className="icon" /></InputGroupAddon>
+            <InputGroupInput id="product-search" ref={searchField} type="search" value={search} aria-label="搜索商品"
               aria-description="用空格组合关键词，例如「收纳盒 蓝色」。" placeholder="名称、分类或 SKU，空格组合"
               onChange={(event) => setQuery(event.target.value)} />
-          </label>
+          </InputGroup>
         </div>
         {(visible.length > 0 || selection.size > 0) && (
           <div className="surface-bar archive-bar">
-            <label className="product-check">
-              <input type="checkbox" disabled={!visible.length} checked={visible.length > 0 && selectedOnPage === visible.length}
-                ref={(element) => {
-                  pageCheckbox.current = element;
-                  if (element) element.indeterminate = selectedOnPage > 0 && selectedOnPage < visible.length;
-                }}
-                onChange={(event) => onSelect(visible.map(({ product }) => product.id), event.target.checked)} />全选本页
-            </label>
+            <FieldLabel className="product-check" htmlFor="archive-select-page">
+              <Checkbox id="archive-select-page" disabled={!visible.length} checked={allChecked} ref={pageCheckbox}
+                onCheckedChange={(checked) => onSelect(visible.map(({ product }) => product.id), checked)} />全选本页
+            </FieldLabel>
             <div className="table-actions">
               {selection.size > 0 && (
-                <button type="button" className="button text-button" onClick={() => {
+                <Button type="button" variant="ghost" onClick={() => {
                   (visible.length ? pageCheckbox.current : searchField.current).focus();
                   onClearSelection();
-                }}>清除选择</button>
+                }}>清除选择</Button>
               )}
-              <button type="button" className="button secondary" disabled={!selection.size || Boolean(archiveAction)} onClick={() => onExport()}>
-                {archiveAction === "export" ? "正在导出…" : selection.size ? `导出所选 ZIP（${selection.size}）` : "导出所选 ZIP"}
-              </button>
+              <Button type="button" variant="outline" busyIndicator busyLabel="正在导出…"
+                disabled={!selection.size || Boolean(archiveAction)}
+                aria-busy={archiveAction === "export" || undefined} onClick={() => onExport()}>
+                {selection.size ? `导出所选 ZIP（${selection.size}）` : "导出所选 ZIP"}
+              </Button>
             </div>
           </div>
         )}
         {visible.length ? (
-          <div className="table-wrap" role="region" aria-labelledby="product-list-title" tabIndex={0}>
-            <table role="table">
-              <thead role="rowgroup">
-                <tr role="row">
-                  <th scope="col">商品</th><th scope="col">分类</th><th scope="col" className="numeric">SKU</th>
-                  <th scope="col">最近更新</th><th scope="col" className="actions-heading">操作</th>
-                </tr>
-              </thead>
-              <tbody id="product-rows" role="rowgroup">
-                {visible.map((entry) => (
-                  <ProductRow key={`${entry.product.id}:${query}`} entry={entry} query={query}
-                    selected={selection.has(entry.product.id)} onSelect={onSelect} onCopy={onCopy} onQuote={onQuote} />
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <Table role="table" containerProps={{ className: "table-wrap", role: "region", "aria-labelledby": "product-list-title", tabIndex: 0 }}>
+            <TableHeader role="rowgroup">
+              <TableRow role="row">
+                <TableHead scope="col">商品</TableHead><TableHead scope="col">分类</TableHead><TableHead scope="col" className="numeric">SKU</TableHead>
+                <TableHead scope="col">最近更新</TableHead><TableHead scope="col" className="actions-heading">操作</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody id="product-rows" role="rowgroup">
+              {visible.map((entry) => (
+                <ProductRow key={`${entry.product.id}:${query}`} entry={entry} query={query}
+                  selected={selection.has(entry.product.id)} onSelect={onSelect} onCopy={onCopy} onQuote={onQuote} />
+              ))}
+            </TableBody>
+          </Table>
         ) : <CatalogEmpty query={query} clearSearch={() => { setQuery(""); searchField.current.focus(); }} />}
         {pageCount > 1 && (
-          <nav className="table-actions product-pages" aria-label="商品档案分页">
-            <button type="button" className="button secondary" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</button>
-            <span className="muted" aria-live="polite">{currentPage + 1} / {pageCount}</span>
-            <button type="button" className="button secondary" disabled={currentPage === pageCount - 1} onClick={() => setPage(currentPage + 1)}>下一页</button>
-          </nav>
+          <Pagination label="商品档案分页" status={`${currentPage + 1} / ${pageCount}`}
+            hasPrevious={currentPage > 0} hasNext={currentPage < pageCount - 1}
+            onPrevious={() => setPage(currentPage - 1)} onNext={() => setPage(currentPage + 1)} />
         )}
-      </div>
+      </Card>
     </>
   );
 }

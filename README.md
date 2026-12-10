@@ -1,6 +1,6 @@
 # Farshore 远岸
 
-Farshore 是一个单用户跨境商品工作台，使用 Go、Gin 和 SQLite。商品档案由 React 实现，前端构建产物随 Go 二进制一起打包。商品、分类、SKU、图片、市场配置和汇率均保存在同一个 SQLite 数据库中。
+Farshore 是一个单用户跨境商品工作台，使用 Go、Gin 和 SQLite。前端使用 Tailwind CSS 和 shadcn/ui，构建产物随 Go 二进制一起打包。商品、分类、SKU、图片、市场配置和汇率均保存在同一个 SQLite 数据库中。
 
 桌面从左侧栏切换栏目；手机点顶部的当前栏目展开菜单，选择目的地或按 Esc 收起。
 
@@ -42,8 +42,11 @@ ACCESS_CODE='替换为你自己的访问码' ./farshore
 ## 前端开发
 
 在仓库根目录运行 `make dev`，命令会设置 `DEV_MODE=true` 并监听前端源码。
-保存 `web/app.css` 后样式会原地更新，保留页面和表单状态。修改 `frontend/` 下的 JavaScript 或 JSX 后会重新生成 `web/dist/app.js` 并刷新页面，修改 `web/index.html` 也会刷新页面。修改 Go 代码后需要重启服务。
-直接运行 `go test` 或 `go build` 前，先运行 `make frontend-build` 生成嵌入的脚本。Docker 镜像会在构建时生成该文件。部署后可直接运行二进制，运行环境无需 Node.js。
+Tailwind CSS 从 `web/index.html` 和 `frontend/` 扫描 `tw:` 工具类，主题定义在 `frontend/tailwind.css`。shadcn/ui 的配置位于 `frontend/components.json`，组件源码位于 `frontend/components/ui/`。页面、表单、弹窗和工作台导航直接使用这些组件。`web/index.html` 提供应用挂载点。
+
+页面布局、业务专用样式和打印规则位于 `frontend/styles/`，统一编译到 `web/dist/app.css`。全局重置由 `frontend/styles/base.css` 管理，Tailwind 的 Preflight 已关闭。
+保存 `frontend/tailwind.css` 或 `frontend/styles/` 下的 CSS 后，样式会原地更新，保留页面和表单状态。修改 `frontend/` 下的 JavaScript 或 JSX 后会重新生成 `web/dist/app.js` 并刷新页面，修改 `web/index.html` 也会刷新页面。修改 Go 代码后需要重启服务。
+直接运行 `go test` 或 `go build` 前，先运行 `make frontend-build` 生成嵌入的样式和脚本。Docker 镜像会在构建时生成这两份文件。部署后可直接运行二进制，运行环境无需 Node.js。
 
 ## 工作台标签页
 

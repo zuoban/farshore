@@ -1,4 +1,7 @@
+import { XIcon } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
+import { Button } from "./components/ui/button.jsx";
+import { Tabs, TabsList, TabsTrigger } from "./components/ui/tabs.jsx";
 
 export function WorkspaceTabs({ tabs, active, onOpen, onClose }) {
   const list = useRef(null);
@@ -13,48 +16,34 @@ export function WorkspaceTabs({ tabs, active, onOpen, onClose }) {
     else if (tab.right > viewport.right) strip.scrollLeft += tab.right - viewport.right;
   }, [active, tabs.length]);
 
-  function handleKey(event, index) {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    let next;
-    switch (event.key) {
-      case "ArrowLeft": next = (index - 1 + tabs.length) % tabs.length; break;
-      case "ArrowRight": next = (index + 1) % tabs.length; break;
-      case "Home": next = 0; break;
-      case "End": next = tabs.length - 1; break;
-      case "Delete":
-        if (tabs[index].view !== "products") onClose(tabs[index].view);
-        event.preventDefault();
-        return;
-      default: return;
-    }
-    event.preventDefault();
-    list.current.querySelectorAll('[role="tab"]')[next].focus({ preventScroll: true });
-    onOpen(tabs[next].view);
-  }
-
   return (
-    <div ref={list} className="workspace-tablist" role="tablist" aria-label="工作台标签页">
-      {tabs.map(({ view, panel, label, icon }, index) => {
-        const selected = view === active;
-        const closable = view !== "products";
-        return (
-          <div className="workspace-tab" data-active={selected} key={view} role="presentation">
-            <button type="button" className="workspace-tab-label" id={`workspace-tab-${view}`} role="tab"
-              aria-selected={selected} aria-controls={panel} tabIndex={selected ? 0 : -1}
-              aria-keyshortcuts={closable ? "Delete" : undefined}
-              onClick={() => onOpen(view)} onKeyDown={(event) => handleKey(event, index)}>
-              <svg className="icon" aria-hidden="true"><use href={icon} /></svg>
-              {label}
-            </button>
-            {closable && (
-              <button type="button" className="workspace-tab-close" tabIndex={-1}
-                aria-label={`关闭${label}标签页`} onClick={() => onClose(view)}>
-                <svg className="icon" aria-hidden="true"><use href="#icon-close" /></svg>
-              </button>
-            )}
-          </div>
-        );
-      })}
-    </div>
+    <Tabs value={active} onValueChange={onOpen}>
+      <TabsList ref={list} className="workspace-tablist tw:w-full tw:justify-start tw:h-auto!" variant="line" aria-label="工作台标签页">
+        {tabs.map(({ view, panel, label, icon: Icon }) => {
+          const closable = view !== "products";
+          return (
+            <div className="workspace-tab" data-active={view === active} key={view} role="presentation">
+              <TabsTrigger type="button" value={view} className="workspace-tab-label tw:h-auto tw:after:hidden"
+                id={`workspace-tab-${view}`} aria-controls={panel} aria-keyshortcuts={closable ? "Delete" : undefined}
+                onKeyDown={(event) => {
+                  if (closable && event.key === "Delete" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+                    event.preventDefault();
+                    onClose(view);
+                  }
+                }}>
+                <Icon className="icon" aria-hidden="true" />
+                {label}
+              </TabsTrigger>
+              {closable && (
+                <Button type="button" variant="ghost" size="icon-sm" className="workspace-tab-close" tabIndex={-1}
+                  aria-label={`关闭${label}标签页`} onClick={() => onClose(view)}>
+                  <XIcon className="icon" aria-hidden="true" />
+                </Button>
+              )}
+            </div>
+          );
+        })}
+      </TabsList>
+    </Tabs>
   );
 }

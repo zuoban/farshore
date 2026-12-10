@@ -28,9 +28,9 @@ func (transport exchangeTransport) RoundTrip(request *http.Request) (*http.Respo
 
 func TestWebAssetReload(t *testing.T) {
 	files := fstest.MapFS{
-		"index.html": {Data: []byte("<html><head></head><body>Before</body></html>")},
-		"app.css":    {Data: []byte("body { color: red; }")},
-		webBundle:    {Data: []byte("window.ready = true;")},
+		"index.html":  {Data: []byte("<html><head></head><body>Before</body></html>")},
+		webStylesheet: {Data: []byte("body { color: red; }")},
+		webBundle:     {Data: []byte("window.ready = true;")},
 	}
 	data, err := openStore(filepath.Join(t.TempDir(), "web.sqlite"))
 	if err != nil {
@@ -79,12 +79,12 @@ func TestWebAssetReload(t *testing.T) {
 		!strings.Contains(page.Body.String(), `data-css="`+initial.CSS+`"`) {
 		t.Fatal("development page is missing its initial reload versions")
 	}
-	files["app.css"].Data = []byte("body { color: tan; }")
+	files[webStylesheet].Data = []byte("body { color: tan; }")
 	styled := version()
 	if styled.Page != initial.Page || styled.CSS == initial.CSS {
 		t.Fatal("CSS edits should only change the stylesheet version")
 	}
-	if style := get(dev, "/app.css", http.StatusOK); !bytes.Equal(style.Body.Bytes(), files["app.css"].Data) ||
+	if style := get(dev, "/app.css", http.StatusOK); !bytes.Equal(style.Body.Bytes(), files[webStylesheet].Data) ||
 		style.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("development stylesheet should serve current file contents without caching")
 	}

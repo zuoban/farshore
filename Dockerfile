@@ -4,6 +4,7 @@ WORKDIR /src/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
+COPY web/index.html /src/web/index.html
 RUN npm run build
 
 FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS build
@@ -14,7 +15,7 @@ RUN go mod download
 
 COPY *.go ./
 COPY web/ ./web/
-COPY --from=frontend /src/web/dist/app.js ./web/dist/app.js
+COPY --from=frontend /src/web/dist/ ./web/dist/
 COPY fonts/ ./fonts/
 ARG TARGETOS
 ARG TARGETARCH

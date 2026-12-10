@@ -11,6 +11,7 @@ import (
 )
 
 const webBundle = "dist/app.js"
+const webStylesheet = "dist/app.css"
 
 func registerWebAssets(router *gin.Engine, devFiles fs.FS) error {
 	files := devFiles
@@ -23,7 +24,7 @@ func registerWebAssets(router *gin.Engine, devFiles fs.FS) error {
 	}
 	for _, asset := range []struct{ route, file, mediaType string }{
 		{"/", "index.html", "text/html; charset=utf-8"},
-		{"/app.css", "app.css", "text/css; charset=utf-8"},
+		{"/app.css", webStylesheet, "text/css; charset=utf-8"},
 		{"/app.js", webBundle, "text/javascript; charset=utf-8"},
 	} {
 		content, err := fs.ReadFile(files, asset.file)
@@ -65,7 +66,7 @@ func readDevPage(files fs.FS) ([]byte, webVersion, error) {
 	if err != nil {
 		return nil, webVersion{}, err
 	}
-	style, err := fs.ReadFile(files, "app.css")
+	style, err := fs.ReadFile(files, webStylesheet)
 	if err != nil {
 		return nil, webVersion{}, err
 	}
