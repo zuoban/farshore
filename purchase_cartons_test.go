@@ -79,6 +79,27 @@ func checkA5Artwork(t *testing.T, data []byte, code string) *image.Gray {
 	return img.(*image.Gray)
 }
 
+// Match the last printed line on short-SKU fixtures at the default 15 pt size.
+func checkCartonFooter(t *testing.T, page *image.Gray, text string) {
+	t.Helper()
+	face, err := newPurchaseLabelFace(15 * cartonDPI / 72.0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer face.Close()
+	width := page.Bounds().Dx()
+	lines, height := measurePurchaseCaption(face, text, width, 0)
+	footer := image.NewGray(image.Rect(0, 0, width, height))
+	for i := range footer.Pix {
+		footer.Pix[i] = 255
+	}
+	drawPurchaseCaption(footer, 0, face, lines, 0)
+	at := bytes.Index(page.Pix, footer.Pix)
+	if at < 0 || bytes.IndexByte(page.Pix[at+len(footer.Pix):], 0) >= 0 {
+		t.Fatalf("expected %q as the last printed line", text)
+	}
+}
+
 func TestPurchaseCartonMarkSnapshotAndCounts(t *testing.T) {
 	ctx := t.Context()
 	data, err := openStore(filepath.Join(t.TempDir(), "orders.sqlite"))
@@ -87,7 +108,7 @@ func TestPurchaseCartonMarkSnapshotAndCounts(t *testing.T) {
 	}
 	t.Cleanup(func() { data.db.Close() })
 	item := product{Name: "收纳盒", Logistics: logistics{UnitsPerCarton: 12},
-		SKUs: []sku{{Code: "BOX-A", Name: "白色"}, {Code: "BOX-B", Name: "蓝色", Overrides: logisticsOverrides{UnitsPerCarton: new(5)}}}}
+		SKUs: []sku{{Code: "BOX-A", Name: "白色"}, {Code: "BOX-B", Name: "蓝色", Overrides: logisticsOverrides{UnitsPerCarton: new(20)}}}}
 	if err := data.saveProduct(ctx, &item, nil, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +119,7 @@ func TestPurchaseCartonMarkSnapshotAndCounts(t *testing.T) {
 	price := new(int64(10000))
 	input := purchaseOrderInput{Date: "2026-03-01", Supplier: "供应商", ShippingMarkID: &mark.ID, Lines: []purchaseLineInput{
 		{ProductID: item.ID, SKUCode: "BOX-A", Quantity: 24, UnitPrice10000: price},
-		{ProductID: item.ID, SKUCode: "BOX-B", Quantity: 10, UnitPrice10000: price},
+		{ProductID: item.ID, SKUCode: "BOX-B", Quantity: 40, UnitPrice10000: price},
 	}}
 	id, err := data.savePurchaseOrder(ctx, 0, input)
 	if err != nil {
@@ -115,13 +136,13 @@ func TestPurchaseCartonMarkSnapshotAndCounts(t *testing.T) {
 	}
 	input.Revision = 1
 	input.ShippingMarkID = nil
-	input.Lines = []purchaseLineInput{{Number: 1, Quantity: 25, UnitPrice10000: price}, {Number: 2, Quantity: 10, UnitPrice10000: price}}
+	input.Lines = []purchaseLineInput{{Number: 1, Quantity: 25, UnitPrice10000: price}, {Number: 2, Quantity: 40, UnitPrice10000: price}}
 	if _, err := data.savePurchaseOrder(ctx, id, input); err != nil {
 		t.Fatal(err)
 	}
 	book := cartonWorkbook(t, data, id)
 	checkPackingCells(t, book, map[string]string{"G1": "标签", "H1": "箱唛", "I1": "装箱数（件/箱）", "J1": "箱数",
-		"I2": "12", "J2": "3", "I3": "5", "J3": "2", "J4": "5"})
+		"I2": "12", "J2": "3", "I3": "20", "J3": "2", "J4": "5"})
 	setup, err := book.GetPageLayout(cartonPrintSheet)
 	if err != nil || setup.Size == nil || *setup.Size != 11 || setup.Orientation == nil || *setup.Orientation != "portrait" ||
 		setup.FitToWidth == nil || *setup.FitToWidth != 1 || setup.FitToHeight == nil || *setup.FitToHeight != 1 {
@@ -136,8 +157,8 @@ func TestPurchaseCartonMarkSnapshotAndCounts(t *testing.T) {
 	if area != "'A5 箱唛'!$A$1:$A$2,'A5 箱唛'!$A$4:$A$5" {
 		t.Fatalf("expected separate print areas for the two SKUs: %q", area)
 	}
-	for _, sku := range [...]struct{ row, code, printCell string }{
-		{"2", "BOX-A", "A1"}, {"3", "BOX-B", "A4"},
+	for _, sku := range [...]struct{ row, code, printCell, packing string }{
+		{"2", "BOX-A", "A1", "QTY: 12 PCS"}, {"3", "BOX-B", "A4", "QTY: 20 PCS"},
 	} {
 		row, code := sku.row, sku.code
 		checkPurchaseLabelImage(t, book, "G"+row, code)
@@ -150,6 +171,7 @@ func TestPurchaseCartonMarkSnapshotAndCounts(t *testing.T) {
 			t.Fatalf("print page at %s does not match preview H%s: %v", sku.printCell, row, err)
 		}
 		box := checkA5Artwork(t, pictures[0].File, code)
+		checkCartonFooter(t, box, sku.packing)
 		bands, inkRows, inBand := 0, 0, false
 		for y := range box.Bounds().Dy() / 3 {
 			start := y * box.Stride
@@ -200,6 +222,7 @@ func TestLegacyPurchaseCartonCounts(t *testing.T) {
 		INSERT INTO skus(product_id,position,code,name,cost,notes,overrides) VALUES
 			(1,0,'A','白',1,'原备注','{}'),(2,0,'A','白',1,'原备注','{}'),(1,1,'B','蓝',1,'蓝色备注','{"unitsPerCarton":5}');
 		INSERT INTO purchase_orders(id,purchase_date,supplier,notes) VALUES(1,'2026-03-01','旧供应商','');
+		INSERT INTO purchase_order_marks(order_id,mark_id,name,text) VALUES(1,1,'旧唛头','MANILA');
 		INSERT INTO purchase_order_lines(order_id,line_number,product_id,product_name,sku_code,sku_name,quantity,unit_price_10000) VALUES
 			(1,1,1,'旧商品','A','白',24,0),(1,2,NULL,'旧商品','B','蓝',1,0),(1,3,NULL,'旧商品','A','白',20,0);`)
 	if err != nil {
@@ -218,6 +241,11 @@ func TestLegacyPurchaseCartonCounts(t *testing.T) {
 	book := cartonWorkbook(t, data, 1)
 	checkPackingCells(t, book, map[string]string{"C2": "原备注", "C3": "蓝色备注", "C4": "", "I2": "12", "J2": "2", "I3": "5", "J3": "1",
 		"I4": "待确认", "J4": "待确认", "J5": "待确认"})
+	pictures, err := book.GetPictures(purchaseLabelSheet, "H4")
+	if err != nil || len(pictures) != 1 {
+		t.Fatalf("expected legacy carton mark in H4: %v", err)
+	}
+	checkCartonFooter(t, checkA5Artwork(t, pictures[0].File, "A"), "QTY: TBD")
 }
 
 func TestCartonMarkTextLayoutLimits(t *testing.T) {
@@ -234,7 +262,7 @@ func TestCartonMarkTextLayoutLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := tall.withLabel(qr, code, name)
+	data, err := tall.withLabel(qr, code, name, "QTY: 1000000 PCS")
 	if err != nil {
 		t.Fatal(err)
 	}

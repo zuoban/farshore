@@ -91,9 +91,9 @@ func layoutCartonHeading(face font.Face, text string) *purchaseCartonMark {
 	return &purchaseCartonMark{canvas: canvas, detailTop: divider + cartonPixels(4)}
 }
 
-func (mark *purchaseCartonMark) withLabel(qr *image.Paletted, code, name string) ([]byte, error) {
+func (mark *purchaseCartonMark) withLabel(qr *image.Paletted, code, name, packing string) ([]byte, error) {
 	for _, points := range [...][2]int{{20, 15}, {17, 13}, {14, 11}, {12, 10}} {
-		ok, err := mark.drawSKU(qr, code, name, points[0], points[1])
+		ok, err := mark.drawSKU(qr, code, name, packing, points[0], points[1])
 		if err != nil {
 			return nil, err
 		}
@@ -101,10 +101,10 @@ func (mark *purchaseCartonMark) withLabel(qr *image.Paletted, code, name string)
 			return encodeCartonPNG(mark.canvas)
 		}
 	}
-	return nil, errors.New("SKU 编码和名称无法放入 A5 箱唛")
+	return nil, errors.New("SKU 编码、名称和装箱数无法放入 A5 箱唛")
 }
 
-func (mark *purchaseCartonMark) drawSKU(qr *image.Paletted, code, name string, codePt, namePt int) (bool, error) {
+func (mark *purchaseCartonMark) drawSKU(qr *image.Paletted, code, name, packing string, codePt, namePt int) (bool, error) {
 	codeFace, err := newPurchaseLabelFace(float64(codePt) * cartonDPI / 72)
 	if err != nil {
 		return false, err
@@ -120,8 +120,9 @@ func (mark *purchaseCartonMark) drawSKU(qr *image.Paletted, code, name string, c
 	width := cartonPageWidth - 2*inset
 	codeLines, codeHeight := measurePurchaseCaption(codeFace, code, width, lineGap)
 	nameLines, nameHeight := measurePurchaseCaption(nameFace, name, width, lineGap)
-	qrGap, nameGap := cartonPixels(3), cartonPixels(2)
-	captionHeight := qrGap + codeHeight + nameGap + nameHeight
+	packingLines, packingHeight := measurePurchaseCaption(nameFace, packing, width, lineGap)
+	qrGap, captionGap := cartonPixels(3), cartonPixels(2)
+	captionHeight := qrGap + codeHeight + captionGap + nameHeight + captionGap + packingHeight
 	room := cartonPageHeight - inset - mark.detailTop
 	modules := qr.Bounds().Dx()
 	size := min(cartonPixels(84), room-captionHeight) / modules * modules
@@ -136,7 +137,9 @@ func (mark *purchaseCartonMark) drawSKU(qr *image.Paletted, code, name string, c
 	drawLabelQR(mark.canvas, qr, top, size)
 	top += size + qrGap
 	drawPurchaseCaption(mark.canvas, top, codeFace, codeLines, lineGap)
-	drawPurchaseCaption(mark.canvas, top+codeHeight+nameGap, nameFace, nameLines, lineGap)
+	top += codeHeight + captionGap
+	drawPurchaseCaption(mark.canvas, top, nameFace, nameLines, lineGap)
+	drawPurchaseCaption(mark.canvas, top+nameHeight+captionGap, nameFace, packingLines, lineGap)
 	return true, nil
 }
 

@@ -189,11 +189,15 @@ func writePurchaseLabelRow(book *excelize.File, row int, line purchaseLine, file
 	if err := addPurchaseLabelPicture(book, sheet, "G"+rowNumber, caption, data, scale, purchaseLabelImagePadding, purchaseLabelImagePadding); err != nil || carton == nil {
 		return err
 	}
-	data, err = carton.withLabel(qr, line.SKUCode, line.SKUName)
+	packingCaption := "QTY: TBD"
+	if line.UnitsPerCarton > 0 {
+		packingCaption = fmt.Sprintf("QTY: %d PCS", line.UnitsPerCarton)
+	}
+	data, err = carton.withLabel(qr, line.SKUCode, line.SKUName, packingCaption)
 	if err != nil {
 		return err
 	}
-	alt := carton.description + " · " + caption
+	alt := carton.description + " · " + caption + " · " + packingCaption
 	if err := addPurchaseLabelPicture(book, sheet, "H"+rowNumber, alt, data, cartonScale, purchaseLabelImagePadding, purchaseLabelImagePadding); err != nil {
 		return err
 	}
