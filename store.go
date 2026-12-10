@@ -148,7 +148,7 @@ func initializeStore(db *sql.DB) error {
 	if _, err := tx.Exec(schema); err != nil {
 		return err
 	}
-	var legacyShippingMark, purchasePacking bool
+	var legacyShippingMark, purchasePacking, purchaseSKUNotes bool
 	var marketFreight, marketDiscount, marketFixedFeeCNY, legacyMarketRate, legacyAutoRate, legacyProductFreight, productLogistics, legacySKUs, legacyCategory, productRevision, purchaseProductID bool
 	if err := tx.QueryRow(`SELECT
 		EXISTS(SELECT 1 FROM pragma_table_info('markets') WHERE name = 'freight_rate'),
@@ -163,8 +163,9 @@ func initializeStore(db *sql.DB) error {
 		EXISTS(SELECT 1 FROM pragma_table_info('products') WHERE name = 'revision'),
 		EXISTS(SELECT 1 FROM pragma_table_info('purchase_order_lines') WHERE name = 'product_id'),
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'shipping_mark'),
-		EXISTS(SELECT 1 FROM pragma_table_info('purchase_order_lines') WHERE name = 'units_per_carton')`).
-		Scan(&marketFreight, &marketDiscount, &marketFixedFeeCNY, &legacyMarketRate, &legacyAutoRate, &legacyProductFreight, &productLogistics, &legacySKUs, &legacyCategory, &productRevision, &purchaseProductID, &legacyShippingMark, &purchasePacking); err != nil {
+		EXISTS(SELECT 1 FROM pragma_table_info('purchase_order_lines') WHERE name = 'units_per_carton'),
+		EXISTS(SELECT 1 FROM pragma_table_info('purchase_order_lines') WHERE name = 'sku_notes')`).
+		Scan(&marketFreight, &marketDiscount, &marketFixedFeeCNY, &legacyMarketRate, &legacyAutoRate, &legacyProductFreight, &productLogistics, &legacySKUs, &legacyCategory, &productRevision, &purchaseProductID, &legacyShippingMark, &purchasePacking, &purchaseSKUNotes); err != nil {
 		return err
 	}
 	if legacyShippingMark {
@@ -245,13 +246,22 @@ func initializeStore(db *sql.DB) error {
 			return err
 		}
 	}
+	const purchaseSKUMatch = ` FROM skus s JOIN products p ON p.id=s.product_id
+		WHERE s.code=line.sku_code AND (p.id=line.product_id OR
+			(line.product_id IS NULL AND p.name=line.product_name AND s.name=line.sku_name))
+		HAVING COUNT(*)=1`
+	if !purchaseSKUNotes {
+		if _, err := tx.Exec(`ALTER TABLE purchase_order_lines ADD COLUMN sku_notes TEXT NOT NULL DEFAULT '';
+			UPDATE purchase_order_lines AS line SET sku_notes=COALESCE((
+				SELECT MAX(s.notes)` + purchaseSKUMatch + `
+			), '');`); err != nil {
+			return err
+		}
+	}
 	if !purchasePacking {
 		if _, err := tx.Exec(`ALTER TABLE purchase_order_lines ADD COLUMN units_per_carton INTEGER NOT NULL DEFAULT 0;
 			UPDATE purchase_order_lines AS line SET units_per_carton=COALESCE((
-				SELECT MAX(` + skuUnitsPerCartonSQL + `) FROM skus s JOIN products p ON p.id=s.product_id
-				WHERE s.code=line.sku_code AND (p.id=line.product_id OR
-					(line.product_id IS NULL AND p.name=line.product_name AND s.name=line.sku_name))
-				HAVING COUNT(*)=1
+				SELECT MAX(` + skuUnitsPerCartonSQL + `)` + purchaseSKUMatch + `
 			), 0);`); err != nil {
 			return err
 		}

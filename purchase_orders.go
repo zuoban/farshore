@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS purchase_order_lines (
 	product_id INTEGER,
 	sku_code TEXT NOT NULL,
 	sku_name TEXT NOT NULL,
+	sku_notes TEXT NOT NULL DEFAULT '',
 	quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 1000000),
 	units_per_carton INTEGER NOT NULL DEFAULT 0,
 	unit_price_10000 INTEGER NOT NULL CHECK (unit_price_10000 BETWEEN 0 AND 1000000000000),
@@ -85,10 +86,12 @@ type purchaseLine struct {
 	ProductName    string `json:"productName"`
 	SKUCode        string `json:"skuCode"`
 	SKUName        string `json:"skuName"`
+	SKUNotes       string `json:"-"`
 	Quantity       int64  `json:"quantity"`
 	UnitsPerCarton int64  `json:"unitsPerCarton"`
 	CartonCount    int64  `json:"cartonCount,omitempty"`
 	UnitPrice10000 int64  `json:"unitPrice10000"`
+	groupSize      int // Set on the final line of each product group.
 }
 
 func (line purchaseLine) subtotalCents() int64 {
@@ -246,10 +249,10 @@ func readPurchaseOrder(ctx context.Context, tx *sql.Tx, id int64) (purchaseOrder
 	if mark.ID != 0 {
 		item.ShippingMark = &mark
 	}
-	err = eachRow(ctx, tx, `SELECT line_number, COALESCE(product_id, 0), product_name, sku_code, sku_name, quantity, unit_price_10000, units_per_carton
+	err = eachRow(ctx, tx, `SELECT line_number, COALESCE(product_id, 0), product_name, sku_code, sku_name, sku_notes, quantity, unit_price_10000, units_per_carton
 		FROM purchase_order_lines WHERE order_id=? ORDER BY line_number`, []any{id}, func(row *sql.Rows) error {
 		var line purchaseLine
-		if err := row.Scan(&line.Number, &line.ProductID, &line.ProductName, &line.SKUCode, &line.SKUName, &line.Quantity, &line.UnitPrice10000, &line.UnitsPerCarton); err != nil {
+		if err := row.Scan(&line.Number, &line.ProductID, &line.ProductName, &line.SKUCode, &line.SKUName, &line.SKUNotes, &line.Quantity, &line.UnitPrice10000, &line.UnitsPerCarton); err != nil {
 			return err
 		}
 		if line.UnitsPerCarton > 0 {
@@ -303,6 +306,7 @@ func groupPurchaseLines(lines []purchaseLine) []purchaseLine {
 	}
 	grouped := lines[:0]
 	for _, group := range groups {
+		group[len(group)-1].groupSize = len(group)
 		grouped = append(grouped, group...)
 	}
 	return grouped
@@ -451,8 +455,8 @@ func (data *store) savePurchaseOrder(ctx context.Context, id int64, input purcha
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO purchase_order_lines
-			(order_id, line_number, product_id, product_name, sku_code, sku_name, quantity, unit_price_10000, units_per_carton) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, index+1, line.ProductID, line.ProductName, line.SKUCode, line.SKUName, line.Quantity, line.UnitPrice10000, line.UnitsPerCarton); err != nil {
+			(order_id, line_number, product_id, product_name, sku_code, sku_name, sku_notes, quantity, unit_price_10000, units_per_carton) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, index+1, line.ProductID, line.ProductName, line.SKUCode, line.SKUName, line.SKUNotes, line.Quantity, line.UnitPrice10000, line.UnitsPerCarton); err != nil {
 			return 0, err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO purchase_line_images(order_id, line_number, media_type, content)
@@ -477,8 +481,8 @@ func purchaseLineSnapshot(ctx context.Context, tx *sql.Tx, entry purchaseLineInp
 		if !exists {
 			return line, sql.ErrNoRows
 		}
-	} else if err := tx.QueryRowContext(ctx, `SELECT p.id, p.name, s.code, s.name, `+skuUnitsPerCartonSQL+` FROM skus s JOIN products p ON p.id=s.product_id
-		WHERE s.product_id=? AND s.code=?`, entry.ProductID, entry.SKUCode).Scan(&line.ProductID, &line.ProductName, &line.SKUCode, &line.SKUName, &line.UnitsPerCarton); err != nil {
+	} else if err := tx.QueryRowContext(ctx, `SELECT p.id, p.name, s.code, s.name, s.notes, `+skuUnitsPerCartonSQL+` FROM skus s JOIN products p ON p.id=s.product_id
+		WHERE s.product_id=? AND s.code=?`, entry.ProductID, entry.SKUCode).Scan(&line.ProductID, &line.ProductName, &line.SKUCode, &line.SKUName, &line.SKUNotes, &line.UnitsPerCarton); err != nil {
 		return line, err
 	}
 	line.Quantity = entry.Quantity

@@ -20,6 +20,7 @@ const (
 	purchaseLabelSheet        = "采购单标签"
 	purchaseLabelImageSize    = 192
 	purchaseLabelImagePadding = 8
+	purchasePhotoMaxPixels    = 768 // Longest embedded edge; the worksheet preview stays at 192 px.
 )
 
 func (data *store) exportPurchaseLabels(ctx *gin.Context) {
@@ -75,15 +76,21 @@ func (data *store) purchaseLabelWorkbook(ctx context.Context, id int64) (*bytes.
 		}
 		total += line.CartonCount
 		allKnown = allKnown && line.CartonCount > 0
-		if err := writePurchaseLabelRow(book, index+2, line, file, carton); err != nil {
+		row := index + 2
+		if err := writePurchaseLabelRow(book, row, line, file, carton); err != nil {
 			return nil, err
+		}
+		if line.groupSize > 1 {
+			if err := book.MergeCell(purchaseLabelSheet, "A"+strconv.Itoa(row-line.groupSize+1), "A"+strconv.Itoa(row)); err != nil {
+				return nil, err
+			}
 		}
 	}
 	var totalValue any = total
 	if !allKnown {
 		totalValue = "待确认"
 	}
-	if err := book.SetSheetRow(purchaseLabelSheet, "H"+strconv.Itoa(len(order.Lines)+2), &[]any{"合计箱数", totalValue}); err != nil {
+	if err := book.SetSheetRow(purchaseLabelSheet, "I"+strconv.Itoa(len(order.Lines)+2), &[]any{"合计箱数", totalValue}); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -97,7 +104,7 @@ func formatPurchaseLabelSheet(book *excelize.File, lines int) error {
 	if err := book.SetSheetName("Sheet1", sheet); err != nil {
 		return err
 	}
-	for index, width := range []float64{38, 32, 29, 28, 12, 29, 29, 18, 12} {
+	for index, width := range []float64{38, 32, 32, 29, 28, 12, 29, 29, 18, 12} {
 		column := string(rune('A' + index))
 		if err := book.SetColWidth(sheet, column, column, width); err != nil {
 			return err
@@ -106,7 +113,7 @@ func formatPurchaseLabelSheet(book *excelize.File, lines int) error {
 	if err := book.SetRowHeight(sheet, 1, 25); err != nil {
 		return err
 	}
-	if err := book.SetSheetRow(sheet, "A1", &[]string{"商品名称", "SKU 名称", "SKU 图片", "SKU 编码", "采购数量", "标签", "箱唛", "装箱数（件/箱）", "箱数"}); err != nil {
+	if err := book.SetSheetRow(sheet, "A1", &[]string{"商品名称", "SKU 名称", "SKU 备注", "SKU 图片", "SKU 编码", "采购数量", "标签", "箱唛", "装箱数（件/箱）", "箱数"}); err != nil {
 		return err
 	}
 	header, err := book.NewStyle(&excelize.Style{
@@ -117,7 +124,7 @@ func formatPurchaseLabelSheet(book *excelize.File, lines int) error {
 	if err != nil {
 		return err
 	}
-	if err := book.SetCellStyle(sheet, "A1", "I1", header); err != nil {
+	if err := book.SetCellStyle(sheet, "A1", "J1", header); err != nil {
 		return err
 	}
 	if lines == 0 {
@@ -127,7 +134,7 @@ func formatPurchaseLabelSheet(book *excelize.File, lines int) error {
 	if err != nil {
 		return err
 	}
-	return book.SetCellStyle(sheet, "A2", "I"+strconv.Itoa(lines+2), body)
+	return book.SetCellStyle(sheet, "A2", "J"+strconv.Itoa(lines+2), body)
 }
 
 func writePurchaseLabelRow(book *excelize.File, row int, line purchaseLine, file upload, carton *purchaseCartonMark) error {
@@ -153,12 +160,15 @@ func writePurchaseLabelRow(book *excelize.File, row int, line purchaseLine, file
 	}
 	var photoStatus any = "无 SKU 图片"
 	if len(file.content) > 0 {
-		photo, offsetX, offsetY, err := purchasePhotoThumbnail(file)
+		photo, size, err := purchasePhotoThumbnail(file)
 		if err != nil {
 			photoStatus = "SKU 图片无法读取"
 		} else {
 			photoStatus = nil
-			if err := addPurchaseLabelPicture(book, sheet, "C"+rowNumber, line.SKUName, photo, 1, offsetX, offsetY); err != nil {
+			scale := float64(purchaseLabelImageSize) / float64(max(purchaseLabelImageSize, size.X, size.Y))
+			offsetX := purchaseLabelImagePadding + (purchaseLabelImageSize-int(float64(size.X)*scale))/2
+			offsetY := purchaseLabelImagePadding + (purchaseLabelImageSize-int(float64(size.Y)*scale))/2
+			if err := addPurchaseLabelPicture(book, sheet, "D"+rowNumber, line.SKUName, photo, scale, offsetX, offsetY); err != nil {
 				return err
 			}
 		}
@@ -167,7 +177,7 @@ func writePurchaseLabelRow(book *excelize.File, row int, line purchaseLine, file
 	if line.UnitsPerCarton == 0 {
 		packing, count = "待确认", "待确认"
 	}
-	values := []any{line.ProductName, line.SKUName, photoStatus, line.SKUCode, line.Quantity, nil, nil, packing, count}
+	values := []any{line.ProductName, line.SKUName, line.SKUNotes, photoStatus, line.SKUCode, line.Quantity, nil, nil, packing, count}
 	if err := book.SetSheetRow(sheet, "A"+rowNumber, &values); err != nil {
 		return err
 	}
@@ -176,7 +186,7 @@ func writePurchaseLabelRow(book *excelize.File, row int, line purchaseLine, file
 		return err
 	}
 	caption := line.SKUCode + " · " + line.SKUName
-	if err := addPurchaseLabelPicture(book, sheet, "F"+rowNumber, caption, data, scale, purchaseLabelImagePadding, purchaseLabelImagePadding); err != nil || carton == nil {
+	if err := addPurchaseLabelPicture(book, sheet, "G"+rowNumber, caption, data, scale, purchaseLabelImagePadding, purchaseLabelImagePadding); err != nil || carton == nil {
 		return err
 	}
 	data, err = carton.withLabel(qr, line.SKUCode, line.SKUName)
@@ -184,7 +194,7 @@ func writePurchaseLabelRow(book *excelize.File, row int, line purchaseLine, file
 		return err
 	}
 	alt := carton.description + " · " + caption
-	if err := addPurchaseLabelPicture(book, sheet, "G"+rowNumber, alt, data, cartonScale, purchaseLabelImagePadding, purchaseLabelImagePadding); err != nil {
+	if err := addPurchaseLabelPicture(book, sheet, "H"+rowNumber, alt, data, cartonScale, purchaseLabelImagePadding, purchaseLabelImagePadding); err != nil {
 		return err
 	}
 	cell := "A" + strconv.Itoa(cartonPrintRow(row-2))
@@ -202,33 +212,36 @@ func addPurchaseLabelPicture(book *excelize.File, sheet, cell, alt string, data 
 	})
 }
 
-func purchasePhotoThumbnail(file upload) ([]byte, int, int, error) {
+func purchasePhotoThumbnail(file upload) ([]byte, image.Point, error) {
 	content := file.content
 	if file.mediaType == "image/webp" {
 		content = webPFirstFrame(content)
 	}
 	config, _, err := image.DecodeConfig(bytes.NewReader(content))
 	if err != nil {
-		return nil, 0, 0, err
+		return nil, image.Point{}, err
 	}
 	if config.Width < 1 || config.Height < 1 || config.Width > 16000 || config.Height > 16000 ||
 		int64(config.Width)*int64(config.Height) > 40_000_000 {
-		return nil, 0, 0, fmt.Errorf("采购单 SKU 图片尺寸无效")
+		return nil, image.Point{}, fmt.Errorf("采购单 SKU 图片尺寸无效")
 	}
-	original, _, err := image.Decode(bytes.NewReader(content))
+	original, format, err := image.Decode(bytes.NewReader(content))
 	if err != nil {
-		return nil, 0, 0, err
+		return nil, image.Point{}, err
 	}
 	bounds := original.Bounds()
-	longest := max(purchaseLabelImageSize, bounds.Dx(), bounds.Dy())
-	width := max(1, bounds.Dx()*purchaseLabelImageSize/longest)
-	height := max(1, bounds.Dy()*purchaseLabelImageSize/longest)
-	thumbnail := image.NewNRGBA(image.Rect(0, 0, width, height))
-	draw.ApproxBiLinear.Scale(thumbnail, thumbnail.Bounds(), original, bounds, draw.Src, nil)
-	var pngData bytes.Buffer
-	if err := png.Encode(&pngData, thumbnail); err != nil {
-		return nil, 0, 0, err
+	size := bounds.Size()
+	if longest := max(size.X, size.Y); longest > purchasePhotoMaxPixels {
+		size = image.Pt(max(1, size.X*purchasePhotoMaxPixels/longest), max(1, size.Y*purchasePhotoMaxPixels/longest))
+		thumbnail := image.NewNRGBA(image.Rectangle{Max: size})
+		draw.CatmullRom.Scale(thumbnail, thumbnail.Bounds(), original, bounds, draw.Src, nil)
+		original = thumbnail
+	} else if format == "png" {
+		return content, size, nil
 	}
-	return pngData.Bytes(), purchaseLabelImagePadding + (purchaseLabelImageSize-width)/2,
-		purchaseLabelImagePadding + (purchaseLabelImageSize-height)/2, nil
+	var pngData bytes.Buffer
+	if err := png.Encode(&pngData, original); err != nil {
+		return nil, image.Point{}, err
+	}
+	return pngData.Bytes(), size, nil
 }

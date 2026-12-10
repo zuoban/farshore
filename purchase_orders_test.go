@@ -103,12 +103,16 @@ func TestPurchaseOrderGroupsProductsInDetailsAndExcel(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer book.Close()
+	merged, err := book.GetMergeCells(purchaseLabelSheet)
+	if err != nil || len(merged) != 1 || merged[0].GetStartAxis() != "A2" || merged[0].GetEndAxis() != "A3" {
+		t.Fatalf("expected only the first product's name cells to merge: %v (%v)", merged, err)
+	}
 	rows, err := book.GetRows(purchaseLabelSheet)
-	if err != nil || len(rows) != 5 || rows[1][3] != "A-S" || rows[2][3] != "A-L" || rows[3][3] != longCode || rows[3][1] != longName || rows[4][8] != "6" {
+	if err != nil || len(rows) != 5 || rows[1][4] != "A-S" || rows[2][4] != "A-L" || rows[3][4] != longCode || rows[3][1] != longName || rows[4][9] != "6" {
 		t.Fatalf("incorrect grouped workbook rows: %v (%v)", rows, err)
 	}
 
-	checkPurchaseLabelImage(t, book, "F4", longCode)
+	checkPurchaseLabelImage(t, book, "G4", longCode)
 
 	// Existing databases have names only and still open after the migration.
 	if _, err := data.db.Exec(`ALTER TABLE purchase_order_lines DROP COLUMN product_id;
@@ -160,7 +164,7 @@ func TestPurchaseOrderHistory(t *testing.T) {
 	item := product{
 		Name:      "收纳盒",
 		Logistics: logistics{Weight: 0.2, Package: dimensions{15, 10, 5}, Carton: dimensions{60, 40, 50}, UnitsPerCarton: 20},
-		SKUs:      []sku{{Code: "BOX-S", Name: "小号", Cost: 25}, {Code: "BOX-L", Name: "大号", Cost: 30}},
+		SKUs:      []sku{{Code: "BOX-S", Name: "小号", Notes: "分装\n勿压", Cost: 25}, {Code: "BOX-L", Name: "大号", Cost: 30}},
 	}
 	sampleImage := func(text string) upload {
 		t.Helper()
@@ -242,21 +246,20 @@ func TestPurchaseOrderHistory(t *testing.T) {
 			}
 			return
 		}
-		thumbnail, _, _, err := purchasePhotoThumbnail(want)
-		if err != nil || len(pictures) != 1 || !bytes.Equal(pictures[0].File, thumbnail) {
-			t.Fatalf("incorrect embedded image at %s (%v)", cell, err)
+		if len(pictures) != 1 || !bytes.Equal(pictures[0].File, want.content) {
+			t.Fatalf("expected full-resolution SKU image at %s", cell)
 		}
 	}
 	book := readWorkbook(order.ID)
-	checkImage(book, "C2", original)
-	checkImage(book, "C3", upload{})
-	for cell, want := range map[string]string{"F1": "标签", "F2": "", "F3": ""} {
+	checkImage(book, "D2", original)
+	checkImage(book, "D3", upload{})
+	for cell, want := range map[string]string{"C1": "SKU 备注", "C2": "分装\n勿压", "C3": "", "G1": "标签", "G2": "", "G3": ""} {
 		value, err := book.GetCellValue(purchaseLabelSheet, cell)
 		if err != nil || value != want {
 			t.Fatalf("incorrect label text in %s: %q (%v)", cell, value, err)
 		}
 	}
-	qrImage := checkPurchaseLabelImage(t, book, "F2", "BOX-S")
+	qrImage := checkPurchaseLabelImage(t, book, "G2", "BOX-S")
 	bounds := qrImage.Bounds()
 	qrTop, qrWidth := -1, 0
 	for y := 0; y < 72; y++ {
@@ -305,7 +308,7 @@ func TestPurchaseOrderHistory(t *testing.T) {
 		FROM purchase_order_lines WHERE order_id=?`, legacyID, order.ID); err != nil {
 		t.Fatal(err)
 	}
-	checkImage(readWorkbook(legacyID), "C2", original)
+	checkImage(readWorkbook(legacyID), "D2", original)
 
 	// A new row cannot duplicate a retained row, even when submitted first or
 	// when the retained snapshot predates product IDs.
@@ -324,10 +327,10 @@ func TestPurchaseOrderHistory(t *testing.T) {
 	if err := data.saveProduct(t.Context(), &item, nil, map[int]upload{0: replacement, 1: replacement}); err != nil {
 		t.Fatal(err)
 	}
-	checkImage(readWorkbook(legacyID), "C2", replacement)
+	checkImage(readWorkbook(legacyID), "D2", replacement)
 	book = readWorkbook(order.ID)
-	checkImage(book, "C2", original)
-	checkImage(book, "C3", upload{})
+	checkImage(book, "D2", original)
+	checkImage(book, "D3", upload{})
 
 	input.Revision = order.Revision
 	input.Lines = []purchaseLineInput{
@@ -337,14 +340,14 @@ func TestPurchaseOrderHistory(t *testing.T) {
 	send(http.MethodPut, orderPath, input, http.StatusOK)
 	order = readOrder()
 	book = readWorkbook(order.ID)
-	checkImage(book, "C2", upload{})
-	checkImage(book, "C3", original)
+	checkImage(book, "D2", upload{})
+	checkImage(book, "D3", original)
 
 	if err := data.removeProduct(t.Context(), item.ID, item.Revision); err != nil {
 		t.Fatal(err)
 	}
 	input.Revision = order.Revision
-	checkImage(readWorkbook(legacyID), "C2", upload{})
+	checkImage(readWorkbook(legacyID), "D2", upload{})
 	input.Lines = []purchaseLineInput{{Number: 2, Quantity: 4, UnitPrice10000: new(int64(10025))}}
 	send(http.MethodPut, orderPath, input, http.StatusOK)
 	send(http.MethodPut, orderPath, input, http.StatusConflict)
@@ -354,9 +357,32 @@ func TestPurchaseOrderHistory(t *testing.T) {
 		t.Fatalf("catalog deletion or edit changed the historical SKU: %+v", order)
 	}
 	book = readWorkbook(order.ID)
-	checkImage(book, "C2", original)
+	checkImage(book, "D2", original)
 	rows, err := book.GetRows(purchaseLabelSheet)
-	if err != nil || len(rows) != 3 || strings.Join(rows[1], "|") != "收纳盒|小号||BOX-S|4|||20|1" || rows[2][8] != "1" {
+	if err != nil || len(rows) != 3 || strings.Join(rows[1], "|") != "收纳盒|小号|分装\n勿压||BOX-S|4|||20|1" || rows[2][9] != "1" {
 		t.Fatalf("incorrect worksheet values: %v (%v)", rows, err)
+	}
+}
+
+func TestPurchaseLabelLargeSKUPhoto(t *testing.T) {
+	var src bytes.Buffer
+	if err := png.Encode(&src, image.NewGray(image.Rect(0, 0, 1200, 800))); err != nil {
+		t.Fatal(err)
+	}
+	book := excelize.NewFile()
+	defer book.Close()
+	if err := formatPurchaseLabelSheet(book, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePurchaseLabelRow(book, 2, purchaseLine{SKUCode: "BOX", SKUName: "收纳盒"}, upload{mediaType: "image/png", content: src.Bytes()}, nil); err != nil {
+		t.Fatal(err)
+	}
+	pictures, err := book.GetPictures(purchaseLabelSheet, "D2")
+	if err != nil || len(pictures) != 1 {
+		t.Fatalf("expected one SKU photo: %v", err)
+	}
+	config, err := png.DecodeConfig(bytes.NewReader(pictures[0].File))
+	if err != nil || config.Width != 768 || config.Height != 512 {
+		t.Fatalf("embedded photo is %d × %d, want 768 × 512: %v", config.Width, config.Height, err)
 	}
 }
