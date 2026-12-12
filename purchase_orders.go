@@ -59,9 +59,10 @@ const (
 )
 
 var (
-	errPurchaseConflict = errors.New("采购单已在其他窗口更新，请打开最新版本后再编辑")
-	errPurchaseLine     = errors.New("请检查采购明细")
-	errPurchaseMark     = errors.New("所选唛头已不存在，请重新选择")
+	errPurchaseConflict    = errors.New("采购单已在其他窗口更新，请打开最新版本后再编辑")
+	errPurchaseSKUConflict = errors.New("商品或 SKU 已变更，请核对规格、装箱数和单价后再保存")
+	errPurchaseLine        = errors.New("请检查采购明细")
+	errPurchaseMark        = errors.New("所选唛头已不存在，请重新选择")
 )
 
 type purchaseOrderSummary struct {
@@ -111,6 +112,7 @@ type purchaseLineInput struct {
 	Number         int    `json:"number"`
 	ProductID      int64  `json:"productId"`
 	SKUCode        string `json:"skuCode"`
+	Revision       *int64 `json:"revision,omitempty"` // Product revision for a new line, independent of the order revision.
 	Quantity       int64  `json:"quantity"`
 	UnitPrice10000 *int64 `json:"unitPrice10000"`
 }
@@ -144,7 +146,11 @@ func (input *purchaseOrderInput) validate(id int64) error {
 			if line.ProductID <= 0 || line.SKUCode == "" || !fits(line.SKUCode, 80) {
 				return fmt.Errorf("第 %d 行请选择商品和 SKU", index+1)
 			}
-		} else if id == 0 || line.Number < 1 || line.Number > maxPurchaseLines || seen[line.Number] || line.ProductID != 0 || line.SKUCode != "" {
+			if line.Revision != nil && *line.Revision < 1 {
+				return fmt.Errorf("第 %d 行的商品版本号须为正整数", index+1)
+			}
+		} else if id == 0 || line.Number < 1 || line.Number > maxPurchaseLines || seen[line.Number] ||
+			line.ProductID != 0 || line.SKUCode != "" || line.Revision != nil {
 			return fmt.Errorf("第 %d 行的原采购明细无效", index+1)
 		} else {
 			seen[line.Number] = true
@@ -345,7 +351,7 @@ func (data *store) writePurchaseOrder(ctx *gin.Context) {
 	}
 	savedID, err := data.savePurchaseOrder(ctx.Request.Context(), id, input)
 	switch {
-	case errors.Is(err, errPurchaseConflict):
+	case errors.Is(err, errPurchaseConflict), errors.Is(err, errPurchaseSKUConflict):
 		ctx.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 	case errors.Is(err, errPurchaseLine), errors.Is(err, errPurchaseMark):
 		badRequest(ctx, err)
@@ -422,6 +428,9 @@ func (data *store) savePurchaseOrder(ctx context.Context, id int64, input purcha
 	for index, entry := range input.Lines {
 		line, err := purchaseLineSnapshot(ctx, tx, entry, previous)
 		if errors.Is(err, sql.ErrNoRows) {
+			if entry.Revision != nil {
+				return 0, fmt.Errorf("第 %d 行的%w", index+1, errPurchaseSKUConflict)
+			}
 			return 0, fmt.Errorf("%w：第 %d 行的商品或 SKU 已不存在，请重新选择", errPurchaseLine, index+1)
 		}
 		if err != nil {
@@ -526,7 +535,8 @@ func purchaseLineSnapshot(ctx context.Context, tx *sql.Tx, entry purchaseLineInp
 			return line, sql.ErrNoRows
 		}
 	} else if err := tx.QueryRowContext(ctx, `SELECT p.id, p.name, s.code, s.name, s.notes, `+skuUnitsPerCartonSQL+`
-		FROM skus s JOIN products p ON p.id=s.product_id `+purchaseSKUFilterSQL, entry.ProductID, entry.SKUCode).
+		FROM skus s JOIN products p ON p.id=s.product_id AND p.revision=COALESCE(?, p.revision)
+		`+purchaseSKUFilterSQL, entry.Revision, entry.ProductID, entry.SKUCode).
 		Scan(&line.ProductID, &line.ProductName, &line.SKUCode, &line.SKUName, &line.SKUNotes, &line.UnitsPerCarton); err != nil {
 		return line, err
 	}

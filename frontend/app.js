@@ -842,6 +842,7 @@ function renderLineSKUs(line, selectSingle = false) {
   if (item && line.classList.contains("profit-line")) {
     for (const { title, query } of quoteChoices(item)) options.push(new Option(title, query));
   } else if (item) {
+    select.dataset.revision = item.revision;
     for (const sku of purchaseSKUChoices(item)) {
       const option = new Option(skuOptionText(sku), sku.code);
       option.dataset.unitsPerCarton = sku.unitsPerCarton;
@@ -1334,9 +1335,10 @@ async function savePurchase(event) {
     const quantity = line.querySelector('[name="quantity"]').valueAsNumber;
     const unitPrice10000 = Math.round(line.querySelector('[name="unitPrice"]').valueAsNumber * 10000);
     if (line.dataset.number) return { number: Number(line.dataset.number), quantity, unitPrice10000 };
+    const sku = line.querySelector('[name="skuCode"]');
     return {
       productId: Number(line.querySelector('[name="productId"]').value),
-      skuCode: line.querySelector('[name="skuCode"]').value,
+      skuCode: sku.value, revision: Number(sku.dataset.revision),
       quantity, unitPrice10000,
     };
   });
@@ -1361,7 +1363,10 @@ async function savePurchase(event) {
     } else if (hash === location.hash) navigate();
     else location.hash = hash;
   } catch (error) {
-    if (sequence === purchaseState.editorRequest) alertMessage(status, error.message, "destructive");
+    if (sequence !== purchaseState.editorRequest) return;
+    alertMessage(status, error.message, "destructive");
+    status.scrollIntoView({ block: "nearest" });
+    if (error.status === 409 && lines.some((line) => !line.number)) await refreshProducts();
   } finally {
     if (sequence === purchaseState.editorRequest) {
       setButtonBusy(save, false);

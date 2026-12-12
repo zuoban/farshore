@@ -229,11 +229,29 @@ func TestPurchaseOrderHistory(t *testing.T) {
 	send(http.MethodPost, path, input, http.StatusBadRequest)
 	input.Lines[1].SKUCode = "MISSING"
 	send(http.MethodPost, path, input, http.StatusBadRequest)
+	input.Lines[1].Revision = new(item.Revision)
+	send(http.MethodPost, path, input, http.StatusConflict)
+	input.Lines[1].SKUCode = item.SKUs[1].Code
+	for _, invalid := range []int64{0, -1} {
+		input.Lines[1].Revision = &invalid
+		send(http.MethodPost, path, input, http.StatusBadRequest)
+	}
+
+	// The same SKU code can now refer to different packing than the buyer saw.
+	input.Lines[1].Revision = new(item.Revision)
+	item.SKUs[1].Overrides.UnitsPerCarton = new(8)
+	if err := data.saveProduct(t.Context(), &item, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	conflict := send(http.MethodPost, path, input, http.StatusConflict)
+	if !strings.Contains(conflict.Body.String(), "第 2 行") {
+		t.Fatalf("expected the changed SKU to be identified: %s", conflict.Body)
+	}
 	response = send(http.MethodGet, path, nil, http.StatusOK)
 	if !strings.Contains(response.Body.String(), `"items":[]`) {
 		t.Fatalf("failed save left a purchase order: %s", response.Body)
 	}
-	input.Lines[1].SKUCode = item.SKUs[1].Code
+	input.Lines[1].Revision = new(item.Revision)
 	response = send(http.MethodPost, path, input, http.StatusCreated)
 	var result struct{ ID int64 }
 	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result.ID == 0 {
@@ -250,7 +268,8 @@ func TestPurchaseOrderHistory(t *testing.T) {
 		return order
 	}
 	order := readOrder()
-	if order.TotalCents != 801 || order.LineCount != 2 || order.Supplier != "深圳供货商 ÉTÉ" || order.Lines[0].UnitPrice10000 != 10025 {
+	if order.TotalCents != 801 || order.LineCount != 2 || order.Supplier != "深圳供货商 ÉTÉ" ||
+		order.Lines[0].UnitPrice10000 != 10025 || order.Lines[1].UnitsPerCarton != 8 {
 		t.Fatalf("incorrect saved order: %+v", order)
 	}
 	for _, query := range []string{
@@ -389,7 +408,16 @@ func TestPurchaseOrderHistory(t *testing.T) {
 	checkImage(book, "D2", original)
 	checkImage(book, "D3", upload{})
 
+	// A stale new line must not change a retained line or advance the order revision.
 	input.Revision = order.Revision
+	input.Lines[0] = purchaseLineInput{Number: 1, Quantity: 9, UnitPrice10000: new(int64(10025))}
+	send(http.MethodPut, orderPath, input, http.StatusConflict)
+	if unchanged := readOrder(); unchanged.Revision != order.Revision || unchanged.LineCount != order.LineCount ||
+		unchanged.Lines[0].Quantity != order.Lines[0].Quantity || unchanged.TotalCents != order.TotalCents {
+		t.Fatalf("rejected edit changed the purchase order: %+v", unchanged)
+	}
+	input.Lines[0].Revision = new(item.Revision)
+	send(http.MethodPut, orderPath, input, http.StatusBadRequest)
 	input.Lines = []purchaseLineInput{
 		{Number: 2, Quantity: 3, UnitPrice10000: new(int64(20000))},
 		{Number: 1, Quantity: 2, UnitPrice10000: new(int64(10025))},
