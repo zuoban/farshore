@@ -1037,7 +1037,7 @@ async function openPurchaseEditor(key) {
     const currentMarks = markVersion === shippingMarkState.itemsVersion ? marks : shippingMarkState.items.values();
     renderPurchaseMarks(currentMarks, item?.shippingMark ? "saved" : "0");
     if (item?.lines.length) {
-      setLabelExport(`${purchaseListPath}/${key}/labels.xlsx`, `${purchaseNumber(key)}-labels.xlsx`);
+      setLabelExport(`${purchaseListPath}/${key}/labels.xlsx?revision=${item.revision}`, `${purchaseNumber(key)}-labels.xlsx`);
     }
     purchaseForm.elements.date.value = item?.date || localPurchaseDate();
     fillForm(purchaseForm, item || {}, ["supplier", "notes"]);

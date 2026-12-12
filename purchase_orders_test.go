@@ -96,7 +96,7 @@ func TestPurchaseOrderGroupsProductsInDetailsAndExcel(t *testing.T) {
 		}
 	}
 	checkOrder("A-S,A-L,"+longCode, "1,3,2")
-	content, err := data.purchaseLabelWorkbook(t.Context(), id)
+	content, err := data.purchaseLabelWorkbook(t.Context(), id, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,9 +221,16 @@ func TestPurchaseOrderHistory(t *testing.T) {
 		t.Fatalf("date filter returned the order: %s", excluded.Body)
 	}
 
-	readWorkbook := func(id int64) *excelize.File {
+	for _, invalid := range []string{"", "0", "-1", "1.5", "9223372036854775808", "1&revision=2"} {
+		send(http.MethodGet, orderPath+"/labels.xlsx?revision="+invalid, nil, http.StatusBadRequest)
+	}
+	readWorkbook := func(id, revision int64) *excelize.File {
 		t.Helper()
-		result := send(http.MethodGet, fmt.Sprintf("%s/%d/labels.xlsx", path, id), nil, http.StatusOK)
+		url := fmt.Sprintf("%s/%d/labels.xlsx", path, id)
+		if revision != 0 {
+			url += fmt.Sprintf("?revision=%d", revision)
+		}
+		result := send(http.MethodGet, url, nil, http.StatusOK)
 		if result.Header().Get("Content-Type") != "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
 			result.Header().Get("Content-Disposition") != fmt.Sprintf(`attachment; filename="CG-%06d-labels.xlsx"`, id) {
 			t.Fatalf("incorrect download headers: %v", result.Header())
@@ -252,7 +259,7 @@ func TestPurchaseOrderHistory(t *testing.T) {
 			t.Fatalf("expected full-resolution SKU image at %s", cell)
 		}
 	}
-	book := readWorkbook(order.ID)
+	book := readWorkbook(order.ID, order.Revision)
 	checkImage(book, "D2", original)
 	checkImage(book, "D3", upload{})
 	for cell, want := range map[string]string{"C1": "SKU 备注", "C2": "分装\n勿压", "C3": "", "G1": "标签", "G2": "", "G3": ""} {
@@ -310,7 +317,7 @@ func TestPurchaseOrderHistory(t *testing.T) {
 		FROM purchase_order_lines WHERE order_id=?`, legacyID, order.ID); err != nil {
 		t.Fatal(err)
 	}
-	checkImage(readWorkbook(legacyID), "D2", original)
+	checkImage(readWorkbook(legacyID, 0), "D2", original)
 
 	// A new row cannot duplicate a retained row, even when submitted first or
 	// when the retained snapshot predates product IDs.
@@ -329,8 +336,8 @@ func TestPurchaseOrderHistory(t *testing.T) {
 	if err := data.saveProduct(t.Context(), &item, nil, map[int]upload{0: replacement, 1: replacement}); err != nil {
 		t.Fatal(err)
 	}
-	checkImage(readWorkbook(legacyID), "D2", replacement)
-	book = readWorkbook(order.ID)
+	checkImage(readWorkbook(legacyID, 0), "D2", replacement)
+	book = readWorkbook(order.ID, order.Revision)
 	checkImage(book, "D2", original)
 	checkImage(book, "D3", upload{})
 
@@ -340,8 +347,12 @@ func TestPurchaseOrderHistory(t *testing.T) {
 		{Number: 1, Quantity: 2, UnitPrice10000: new(int64(10025))},
 	}
 	send(http.MethodPut, orderPath, input, http.StatusOK)
+	stale := send(http.MethodGet, fmt.Sprintf("%s/labels.xlsx?revision=%d", orderPath, order.Revision), nil, http.StatusConflict)
+	if stale.Header().Get("Content-Disposition") != "" || !strings.Contains(stale.Body.String(), "重新打开采购单") {
+		t.Fatalf("expected a refresh prompt instead of labels for a different revision: %s", stale.Body)
+	}
 	order = readOrder()
-	book = readWorkbook(order.ID)
+	book = readWorkbook(order.ID, order.Revision)
 	checkImage(book, "D2", upload{})
 	checkImage(book, "D3", original)
 
@@ -349,7 +360,7 @@ func TestPurchaseOrderHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	input.Revision = order.Revision
-	checkImage(readWorkbook(legacyID), "D2", upload{})
+	checkImage(readWorkbook(legacyID, 0), "D2", upload{})
 	input.Lines = []purchaseLineInput{{Number: 2, Quantity: 4, UnitPrice10000: new(int64(10025))}}
 	send(http.MethodPut, orderPath, input, http.StatusOK)
 	send(http.MethodPut, orderPath, input, http.StatusConflict)
@@ -358,7 +369,7 @@ func TestPurchaseOrderHistory(t *testing.T) {
 		order.Lines[0].ProductName != "收纳盒" || order.Lines[0].SKUName != "小号" || order.Lines[0].SKUCode != "BOX-S" {
 		t.Fatalf("catalog deletion or edit changed the historical SKU: %+v", order)
 	}
-	book = readWorkbook(order.ID)
+	book = readWorkbook(order.ID, 0)
 	checkImage(book, "D2", original)
 	rows, err := book.GetRows(purchaseLabelSheet)
 	if err != nil || len(rows) != 3 || strings.Join(rows[1], "|") != "收纳盒|小号|分装\n勿压||BOX-S|4|||20|1" || rows[2][9] != "1" {
@@ -420,7 +431,7 @@ func TestPurchaseOrderMixedLineEdits(t *testing.T) {
 	}
 	var saved purchaseLabelSnapshot
 	defer saved.close()
-	if err := saved.load(ctx, data.db, id, maxImageSize); err != nil {
+	if err := saved.load(ctx, data.db, id, 2, maxImageSize); err != nil {
 		t.Fatal(err)
 	}
 	if saved.Revision != 2 || saved.TotalCents != 750 || len(saved.Lines) != 4 {
@@ -448,7 +459,7 @@ func TestPurchaseLabelSnapshotSurvivesEdits(t *testing.T) {
 	var snapshot purchaseLabelSnapshot
 	defer snapshot.close()
 	// Keep the first image in memory and spill the remaining two.
-	if err := snapshot.load(ctx, data.db, id, len(images[0].content)); err != nil {
+	if err := snapshot.load(ctx, data.db, id, 1, len(images[0].content)); err != nil {
 		t.Fatal(err)
 	}
 	// An edit on the sole connection must finish before the workbook is rendered.

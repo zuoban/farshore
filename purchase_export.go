@@ -30,7 +30,20 @@ func (data *store) exportPurchaseLabels(ctx *gin.Context) {
 	if !ok {
 		return
 	}
-	content, err := data.purchaseLabelWorkbook(ctx.Request.Context(), id)
+	var revision int64
+	if values, present := ctx.GetQueryArray("revision"); present {
+		var err error
+		revision, err = strconv.ParseInt(values[0], 10, 64)
+		if len(values) != 1 || err != nil || revision < 1 {
+			badRequest(ctx, errors.New("采购单版本无效"))
+			return
+		}
+	}
+	content, err := data.purchaseLabelWorkbook(ctx.Request.Context(), id, revision)
+	if errors.Is(err, errPurchaseConflict) {
+		ctx.JSON(http.StatusConflict, gin.H{"error": "采购单已更新，请重新打开采购单，核对明细和唛头后再导出"})
+		return
+	}
 	if errors.Is(err, errCartonMarkTooLong) {
 		ctx.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
 		return
@@ -56,10 +69,10 @@ type purchaseLabelSnapshot struct {
 	spill  *os.File
 }
 
-func (data *store) purchaseLabelWorkbook(ctx context.Context, id int64) (*bytes.Buffer, error) {
+func (data *store) purchaseLabelWorkbook(ctx context.Context, id, revision int64) (*bytes.Buffer, error) {
 	var order purchaseLabelSnapshot
 	defer order.close()
-	if err := order.load(ctx, data.db, id, maxImageSize); err != nil {
+	if err := order.load(ctx, data.db, id, revision, maxImageSize); err != nil {
 		return nil, err
 	}
 	return order.workbook(ctx)
@@ -74,7 +87,7 @@ func (order *purchaseLabelSnapshot) close() {
 
 // Capture text and photos in one transaction. Release the store's only connection
 // before rendering, without holding up to 100 full-size photos in memory.
-func (order *purchaseLabelSnapshot) load(ctx context.Context, db *sql.DB, id int64, memoryLimit int) error {
+func (order *purchaseLabelSnapshot) load(ctx context.Context, db *sql.DB, id, revision int64, memoryLimit int) error {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return err
@@ -83,6 +96,10 @@ func (order *purchaseLabelSnapshot) load(ctx context.Context, db *sql.DB, id int
 	order.purchaseOrder, err = readPurchaseOrder(ctx, tx, id)
 	if err != nil {
 		return err
+	}
+	// A request without a revision exports the latest saved order.
+	if revision != 0 && order.Revision != revision {
+		return errPurchaseConflict
 	}
 	order.photos = make([]purchaseLabelPhoto, len(order.Lines))
 	var offset int64

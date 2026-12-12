@@ -17,7 +17,7 @@ import (
 
 func cartonWorkbook(t *testing.T, data *store, id int64) *excelize.File {
 	t.Helper()
-	buffer, err := data.purchaseLabelWorkbook(t.Context(), id)
+	buffer, err := data.purchaseLabelWorkbook(t.Context(), id, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
