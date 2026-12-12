@@ -159,8 +159,7 @@ func TestExchangeSyncPartialResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	item := product{Logistics: logistics{UnitsPerCarton: 1}}
-	result := data.quoteSKU(item, sku{Cost: 60}, profiles, time.Now())
+	result := data.quoteSKU(skuQuoteParams{cost: 60, unitsPerCarton: 1}, profiles, time.Now())
 	want := map[string]struct{ price, source string }{
 		"EUR": {"8.00", "coinbase"},
 		"JPY": {"1200.00", "manual_fallback"},

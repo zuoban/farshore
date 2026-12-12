@@ -497,9 +497,9 @@ func (data *store) quotesForSKU(ctx context.Context, id int64, selection quoteSe
 	if err != nil {
 		return skuQuotes{}, err
 	}
-	for i, entry := range item.SKUs {
-		if entry.Code == selection.code && (selection.number == 0 || selection.number == i+1) {
-			return data.quoteSKU(item, entry, profiles, time.Now()), nil
+	for i := range item.SKUs {
+		if item.SKUs[i].Code == selection.code && (selection.number == 0 || selection.number == i+1) {
+			return data.quoteSKU(item.quoteParams(i), profiles, time.Now()), nil
 		}
 	}
 	return skuQuotes{}, sql.ErrNoRows
@@ -528,20 +528,37 @@ func (data *store) quoteInputs(ctx context.Context, id, revision int64) (product
 	return items[0], profiles, tx.Commit()
 }
 
-func (data *store) quoteSKU(item product, entry sku, profiles []market, now time.Time) skuQuotes {
-	logistics := entry.Overrides.apply(item.Logistics)
-	volume := cartonVolume(logistics.Carton)
+// Only effective values affect pricing. Two SKUs may inherit or override
+// the same packing even when their codes and names differ.
+type skuQuoteParams struct {
+	revision       int64
+	cost           float64
+	carton         dimensions
+	unitsPerCarton int
+}
+
+func (item *product) quoteParams(index int) skuQuoteParams {
+	entry := &item.SKUs[index]
+	packing := entry.Overrides.apply(item.Logistics)
+	return skuQuoteParams{
+		revision: item.Revision, cost: entry.Cost,
+		carton: packing.Carton, unitsPerCarton: packing.UnitsPerCarton,
+	}
+}
+
+func (data *store) quoteSKU(params skuQuoteParams, profiles []market, now time.Time) skuQuotes {
+	volume := cartonVolume(params.carton)
 	quotes := make([]quote, 0, len(profiles))
 	for _, profile := range profiles {
-		result := calculateQuote(entry.Cost, logistics.UnitsPerCarton, volume, profile)
+		result := calculateQuote(params.cost, params.unitsPerCarton, volume, profile)
 		result.RateInfo = profile.rate.quoteInfo(profile.ExchangeRate, now, data.quoteRateMaxAge)
 		quotes = append(quotes, result)
 	}
 	return skuQuotes{
-		Revision:       item.Revision,
+		Revision:       params.revision,
 		CartonCBM:      floatValue(volume),
-		UnitsPerCarton: logistics.UnitsPerCarton,
-		PurchaseCost:   entry.Cost,
+		UnitsPerCarton: params.unitsPerCarton,
+		PurchaseCost:   params.cost,
 		Quotes:         quotes,
 	}
 }

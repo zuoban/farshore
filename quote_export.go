@@ -52,11 +52,20 @@ func (data *store) exportProductQuotes(ctx *gin.Context) {
 		return
 	}
 	now := time.Now().UTC()
+	// Markets and time are fixed for this export. Keep just the previous
+	// set of quotes so memory stays bounded regardless of the SKU count.
+	var previous skuQuoteParams
+	var quotes []quote
 	for index := range item.SKUs {
 		if ctx.Request.Context().Err() != nil {
 			return
 		}
-		for _, result := range data.quoteSKU(item, item.SKUs[index], markets, now).Quotes {
+		params := item.quoteParams(index)
+		if index == 0 || params != previous {
+			quotes = data.quoteSKU(params, markets, now).Quotes
+			previous = params
+		}
+		for _, result := range quotes {
 			if err := writer.Write(quoteCSVRow(&item, index, result, now)); err != nil {
 				return
 			}

@@ -389,6 +389,47 @@ func TestProductQuotesLegacyDuplicateCodes(t *testing.T) {
 	}
 }
 
+func TestQuoteExportVariantPrices(t *testing.T) {
+	data, err := openStore(filepath.Join(t.TempDir(), "catalog.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { data.db.Close() })
+	router, err := newRouter(data, newAccess("", false), &exchangeRates{data: data}, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := product{Name: "收纳盒", Logistics: logistics{Carton: dimensions{60, 40, 50}, UnitsPerCarton: 20}, SKUs: []sku{
+		{Code: "A", Name: "白色", Cost: 25},
+		{Code: "B", Name: "蓝色", Cost: 25, Overrides: logisticsOverrides{UnitsPerCarton: new(20)}},
+		{Code: "C", Name: "红色", Cost: 27},
+		{Code: "D", Name: "中号", Cost: 27, Overrides: logisticsOverrides{UnitsPerCarton: new(10)}},
+		{Code: "E", Name: "大号", Cost: 27, Overrides: logisticsOverrides{UnitsPerCarton: new(10), Carton: &dimensions{120, 40, 50}}},
+		{Code: "F", Name: "待确认", Cost: 27, Overrides: logisticsOverrides{UnitsPerCarton: new(0)}},
+		{Code: "G", Name: "绿色", Cost: 27},
+	}}
+	if err := data.saveProduct(t.Context(), &item, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	profile := market{Name: "国内", Platform: "商城", Currency: "CNY", FreightRate: new(500.0), Decimals: 2}
+	if err := data.saveMarket(t.Context(), &profile); err != nil {
+		t.Fatal(err)
+	}
+	exported := httptest.NewRecorder()
+	path := "/api/products/" + strconv.FormatInt(item.ID, 10) + "/quotes.csv"
+	router.ServeHTTP(exported, httptest.NewRequest(http.MethodGet, path, nil))
+	rows, err := csv.NewReader(exported.Body).ReadAll()
+	if err != nil || len(rows) != len(item.SKUs)+1 || len(rows[0]) < 23 {
+		t.Fatalf("incomplete variant export: %v, %v", rows, err)
+	}
+	for i, price := range []string{"28.00", "28.00", "30.00", "33.00", "39.00", "", "30.00"} {
+		row, entry := rows[i+1], item.SKUs[i]
+		if row[1] != entry.Code || row[2] != entry.Name || row[18] != strconv.Itoa(i+1) || row[12] != price || row[21] != price {
+			t.Fatalf("expected SKU %s at %q, got %v", entry.Code, price, row)
+		}
+	}
+}
+
 func TestCatalogAccessAndPersistence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "catalog.sqlite")
 	data, err := openStore(path)
