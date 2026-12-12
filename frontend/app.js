@@ -146,7 +146,7 @@ const shippingMarkState = { items: new Map(), editing: null, sequence: 0, itemsV
 const mcpState = { source: "", token: "", pendingMethod: "", failed: false, sequence: 0 };
 const state = {
   products: [], categories: [], markets: [], rates: [], view: "products", canonicalHash: "#products",
-  categoryId: 0, marketId: 0, rateRequest: 0, syncingRates: false, productRequest: 0,
+  categoryId: 0, marketId: 0, rateRequest: 0, syncingRates: false, productRequest: 0, categoryRequest: 0,
   productImages: new Map(), selectedProduct: 0, selectedSKU: "", quoteRequest: 0,
 };
 const dates = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium" });
@@ -276,6 +276,7 @@ async function showLogin() {
   state.quoteRequest++;
   state.rateRequest++;
   state.productRequest++;
+  state.categoryRequest++;
   Object.assign(mcpState, { source: "", token: "", pendingMethod: "", failed: false, sequence: mcpState.sequence + 1 });
   byId("mcp-token").type = "password";
   renderMCP();
@@ -443,19 +444,33 @@ function setProducts(products) {
   purchaseState.catalogDirty = true;
 }
 
+function setCategories(categories) {
+  state.categories = categories;
+  if (!productForm.hidden) renderProductCategories(productForm.elements.categoryId.value);
+}
+
+async function refreshCategories() {
+  const sequence = ++state.categoryRequest;
+  let previous, categories;
+  // A local edit can race an import. Read both changes together before replacing the list.
+  do {
+    previous = state.categories;
+    categories = await request("/categories");
+    if (workspace.hidden || sequence !== state.categoryRequest) return;
+  } while (previous !== state.categories);
+  setCategories(categories.sort(categorySort));
+  if (state.view === "categories") renderCategories();
+}
+
 async function refreshProducts(imported = 0) {
   await productMutation;
   const sequence = ++state.productRequest;
   try {
-    const [products, categories] = await Promise.all([
-      request("/products?summary=1"), imported ? request("/categories") : null,
+    const [products] = await Promise.all([
+      request("/products?summary=1"), imported ? refreshCategories() : null,
     ]);
-    if (workspace.hidden) return;
-    if (categories) {
-      state.categories = categories.sort(categorySort);
-      if (state.view === "categories") renderCategories();
-    }
-    if (sequence !== state.productRequest || (!categories && JSON.stringify(products) === JSON.stringify(state.products))) return;
+    if (workspace.hidden || sequence !== state.productRequest) return;
+    if (!imported && JSON.stringify(products) === JSON.stringify(state.products)) return;
     if (archiveSelection.size) {
       const missing = new Set(archiveSelection);
       for (const { id } of products) missing.delete(id);
@@ -463,7 +478,7 @@ async function refreshProducts(imported = 0) {
     }
     setProducts(products);
     if (state.view === "order-profit") clearOrderProfitResult();
-    if (["products", "pricing", "order-profit", "purchase-editor"].includes(state.view)) render();
+    if (["products", "categories", "pricing", "order-profit", "purchase-editor"].includes(state.view)) render();
   } catch (error) {
     if (sequence === state.productRequest && !workspace.hidden) {
       notice(imported ? `已导入 ${imported} 个商品，但列表刷新失败，请刷新页面查看。` : error.message, true);
@@ -1447,6 +1462,22 @@ async function renderSKULabels() {
 skuLabelSelection.addEventListener("change", renderSKULabels);
 printSKULabels.addEventListener("click", () => window.print());
 
+function renderProductCategories(selected) {
+  const select = productForm.elements.categoryId;
+  select.replaceChildren(new Option("未分类", 0), ...state.categories.map((entry) => new Option(entry.name, entry.id)));
+  select.value = selected;
+  const error = select.value ? "" : "原分类不可用，请重新选择";
+  select.setCustomValidity(error);
+  if (error) {
+    // Preserve the missing ID in drafts until the user makes an explicit choice.
+    const missing = new Option(error, selected);
+    missing.disabled = true;
+    missing.hidden = true;
+    select.prepend(missing);
+    select.value = selected;
+  }
+}
+
 function prepareProduct(item, draft) {
   skuSorting.cancel();
   const labels = byId("open-sku-labels");
@@ -1458,9 +1489,7 @@ function prepareProduct(item, draft) {
   message(byId("product-error"));
   byId("sku-sort-status").textContent = "";
   byId("delete-product").hidden = !item;
-  const categories = productForm.elements.categoryId;
-  categories.replaceChildren(new Option("未分类", 0), ...state.categories.map((entry) => new Option(entry.name, entry.id)));
-  categories.value = item?.categoryId || 0;
+  renderProductCategories(draft?.fields?.categoryId ?? item?.categoryId ?? 0);
   fillForm(productForm, item || {}, ["name", "description"]);
   fillLogistics(productLogistics, item?.logistics);
   if (draft) {
@@ -1883,6 +1912,14 @@ function readProductDraft() {
   };
 }
 
+async function loadProductVersion(editor) {
+  const [item] = await Promise.all([
+    editor.id ? request(`/products/${editor.id}`).catch((error) => { if (error.status !== 404) throw error; }) : null,
+    refreshCategories(),
+  ]);
+  return item;
+}
+
 async function openProductEditor(hash, id, fromPricing) {
   const returnHref = fromPricing ? "#pricing" : "#products";
   const formKey = `product-dialog:${id || "new"}`;
@@ -1899,15 +1936,11 @@ async function openProductEditor(hash, id, fromPricing) {
 
   await productMutation;
   try {
-    const [item, categories] = await Promise.all([
-      id ? request(`/products/${id}`).catch((error) => { if (error.status !== 404) throw error; }) : null,
-      request("/categories"),
-    ]);
+    const item = await loadProductVersion(editor);
     if (editor !== productEditor) return;
     const [draft, backup] = await loadFormDrafts(id ? [formKey, `${formKey}:conflict`] : [formKey], item?.name,
       () => editor === productEditor && state.view === "product-editor");
     if (editor !== productEditor) return;
-    state.categories = categories.sort(categorySort);
     editor.item = item;
     editor.backup = backup;
     editor.deleted = Boolean(id && !item);
@@ -1997,8 +2030,13 @@ byId("load-latest-product").addEventListener("click", async () => {
   refreshImageUploads();
   try {
     flushProductDraft();
-    const item = await request(`/products/${editor.id}`);
+    const item = await loadProductVersion(editor);
     if (editor !== productEditor) return;
+    if (!item) {
+      editor.deleted = true;
+      renderProductConflict(editor);
+      return;
+    }
     if (!showingBackup) {
       const backup = readProductDraft();
       if (!await writeProductDraft(editor.backupKey, backup)) throw new Error("无法保留旧草稿，当前表单仍可查看");
@@ -2015,10 +2053,6 @@ byId("load-latest-product").addEventListener("click", async () => {
     if (editor === productEditor) showProductVersion(editor, draft);
   } catch (error) {
     if (editor !== productEditor) return;
-    if (error.status === 404) {
-      editor.deleted = true;
-      renderProductConflict(editor);
-    }
     alertMessage(status, error.message, "destructive");
   } finally {
     editor.switching = false;
@@ -2240,6 +2274,7 @@ skuTable.addEventListener("click", (event) => {
   markProductDraftDirty();
   byId("add-sku").focus();
 });
+productForm.elements.categoryId.addEventListener("input", (event) => event.target.setCustomValidity(""));
 productForm.addEventListener("input", markProductDraftDirty);
 window.addEventListener("pagehide", flushProductDraft);
 document.addEventListener("visibilitychange", () => {
@@ -2365,7 +2400,7 @@ categoryForm.addEventListener("submit", (event) => {
     const item = await request(id ? `/categories/${id}` : "/categories", {
       method: id ? "PUT" : "POST", body: { name: categoryForm.elements.name.value },
     });
-    state.categories = upsert(state.categories, item, categorySort);
+    setCategories(upsert(state.categories, item, categorySort));
     await closeDialog(categoryDialog, { discardDraft: true });
     render();
     notifySuccess("分类已保存");
@@ -2502,7 +2537,7 @@ byId("delete-category").addEventListener("click", async () => {
   if (!isFormDialogOpen(categoryDialog) || state.categoryId !== item.id) return;
   submitForm(categoryForm, byId("category-error"), async () => {
     await request(`/categories/${item.id}`, { method: "DELETE" });
-    state.categories = state.categories.filter((entry) => entry.id !== item.id);
+    setCategories(state.categories.filter((entry) => entry.id !== item.id));
     await closeDialog(categoryDialog, { discardDraft: true });
     render();
     notifySuccess("分类已删除");

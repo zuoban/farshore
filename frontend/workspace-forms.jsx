@@ -159,7 +159,7 @@ export function ProductForm() {
               <Input id="product-name" name="name" maxLength={120} required />
             </EditorField>
             <EditorField id="product-category" label="分类">
-              <NativeSelect id="product-category" name="categoryId">
+              <NativeSelect id="product-category" name="categoryId" className="tw:invalid:border-destructive">
                 <NativeSelectOption value="0">未分类</NativeSelectOption>
               </NativeSelect>
             </EditorField>
