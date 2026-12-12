@@ -244,20 +244,18 @@ func (data *store) purchaseOrder(ctx context.Context, id int64) (purchaseOrder, 
 	return item, tx.Commit()
 }
 
-func readPurchaseLineImage(ctx context.Context, tx *sql.Tx, id int64, line int) (upload, error) {
-	var file upload
-	// Only lines saved before image snapshots were introduced can use a catalog image.
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(snapshot.media_type, current.media_type, ''),
-		COALESCE(snapshot.content, current.content)
-		FROM purchase_order_lines line
-		LEFT JOIN purchase_line_images snapshot ON snapshot.order_id=line.order_id AND snapshot.line_number=line.line_number
-		LEFT JOIN images current ON snapshot.order_id IS NULL AND current.id=(
-			SELECT CASE WHEN COUNT(*)=1 THEN MAX(s.image_id) END FROM skus s JOIN products p ON p.id=s.product_id
-			WHERE p.name=line.product_name AND s.code=line.sku_code AND s.name=line.sku_name
-		)
-		WHERE line.order_id=? AND line.line_number=?`, id, line).Scan(&file.mediaType, &file.content)
-	return file, err
-}
+// A saved snapshot with no photo must stay empty. Only legacy lines without a
+// snapshot row can use a unique match in the current catalog.
+const purchaseLineImagesSQL = `SELECT line.line_number, COALESCE(snapshot.media_type, current.media_type, ''),
+	COALESCE(snapshot.content, current.content)
+	FROM purchase_order_lines line
+	LEFT JOIN purchase_line_images snapshot ON snapshot.order_id=line.order_id AND snapshot.line_number=line.line_number
+	LEFT JOIN images current ON current.id=CASE WHEN snapshot.order_id IS NULL THEN (
+		SELECT MAX(s.image_id) FROM skus s JOIN products p ON p.id=s.product_id
+		WHERE p.name=line.product_name AND s.code=line.sku_code AND s.name=line.sku_name
+		HAVING COUNT(*)=1
+	) END
+	WHERE line.order_id=? ORDER BY line.line_number`
 
 func readPurchaseOrder(ctx context.Context, tx *sql.Tx, id int64) (purchaseOrder, error) {
 	var item purchaseOrder

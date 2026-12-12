@@ -58,10 +58,15 @@ func TestPurchaseOrderGroupsProductsInDetailsAndExcel(t *testing.T) {
 	}
 	longCode, longName := strings.Repeat("📦", 80), strings.Repeat("超长商品规格", 20)
 	second := product{Name: first.Name, Logistics: first.Logistics, SKUs: []sku{{Code: longCode, Name: longName}}}
-	for _, item := range []*product{&first, &second} {
-		if err := data.saveProduct(t.Context(), item, nil, nil); err != nil {
-			t.Fatal(err)
-		}
+	largePhoto, err := encodeSKUQR("A-L", 192)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := data.saveProduct(t.Context(), &first, nil, map[int]upload{1: {mediaType: "image/png", content: largePhoto}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := data.saveProduct(t.Context(), &second, nil, nil); err != nil {
+		t.Fatal(err)
 	}
 	price := new(int64(10000))
 	id, err := data.savePurchaseOrder(t.Context(), 0, purchaseOrderInput{Date: "2026-03-01", Supplier: "供应商", Lines: []purchaseLineInput{
@@ -109,6 +114,12 @@ func TestPurchaseOrderGroupsProductsInDetailsAndExcel(t *testing.T) {
 		t.Fatalf("incorrect grouped workbook rows: %v (%v)", rows, err)
 	}
 
+	// Stored line 3 moves ahead of line 2. Its photo must move with it.
+	pictures, err := book.GetPictures(purchaseLabelSheet, "D3")
+	if err != nil || len(pictures) != 1 || !bytes.Equal(pictures[0].File, largePhoto) {
+		t.Fatalf("expected the A-L photo in the grouped row D3: %v", err)
+	}
+	checkPackingCells(t, book, map[string]string{"D2": "无 SKU 图片", "D4": "无 SKU 图片"})
 	checkPurchaseLabelImage(t, book, "G4", longCode)
 
 	// Existing databases have names only and still open after the migration.
@@ -539,10 +550,19 @@ func TestPurchaseOrderHistory(t *testing.T) {
 	if err := data.saveProduct(t.Context(), &item, nil, map[int]upload{0: replacement, 1: replacement}); err != nil {
 		t.Fatal(err)
 	}
-	checkImage(readWorkbook(legacyID, 0), "D2", replacement)
 	book = readWorkbook(order.ID, order.Revision)
 	checkImage(book, "D2", original)
 	checkImage(book, "D3", upload{})
+
+	// The legacy order can use the current photo for the unique small SKU.
+	// The large SKU has two matches, even though only one has a photo.
+	other := product{Name: item.Name, Logistics: item.Logistics, SKUs: []sku{{Code: item.SKUs[1].Code, Name: item.SKUs[1].Name}}}
+	if err := data.saveProduct(t.Context(), &other, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	legacyBook := readWorkbook(legacyID, 0)
+	checkImage(legacyBook, "D2", replacement)
+	checkImage(legacyBook, "D3", upload{})
 
 	// A stale new line must not change a retained line or advance the order revision.
 	input.Revision = order.Revision

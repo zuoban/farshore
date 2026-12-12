@@ -101,31 +101,46 @@ func (order *purchaseLabelSnapshot) load(ctx context.Context, db *sql.DB, id, re
 	if revision != 0 && order.Revision != revision {
 		return errPurchaseConflict
 	}
+	// The workbook groups products, so its row order can differ from line numbers.
 	order.photos = make([]purchaseLabelPhoto, len(order.Lines))
-	var offset int64
-	for index, line := range order.Lines {
-		photo := &order.photos[index]
-		photo.upload, err = readPurchaseLineImage(ctx, tx, id, line.Number)
-		if err != nil {
+	byNumber := make(map[int]*purchaseLabelPhoto, len(order.Lines))
+	for i := range order.Lines {
+		byNumber[order.Lines[i].Number] = &order.photos[i]
+	}
+	var (
+		number    int
+		mediaType string
+		content   sql.RawBytes
+		offset    int64
+	)
+	err = eachRow(ctx, tx, purchaseLineImagesSQL, []any{id}, func(rows *sql.Rows) error {
+		if err := rows.Scan(&number, &mediaType, &content); err != nil {
 			return err
 		}
-		if len(photo.content) <= memoryLimit {
-			memoryLimit -= len(photo.content)
-			continue
+		photo := byNumber[number]
+		photo.mediaType = mediaType
+		// RawBytes expires at the next row. Only copy photos kept in memory.
+		if len(content) <= memoryLimit {
+			photo.content = bytes.Clone(content)
+			memoryLimit -= len(content)
+			return nil
 		}
 		if order.spill == nil {
-			order.spill, err = os.CreateTemp("", "farshore-labels-*")
+			spill, err := os.CreateTemp("", "farshore-labels-*")
 			if err != nil {
 				return err
 			}
+			order.spill = spill
 		}
-		photo.offset = offset
-		photo.size, err = order.spill.Write(photo.content)
-		if err != nil {
+		if _, err := order.spill.Write(content); err != nil {
 			return err
 		}
+		photo.offset, photo.size = offset, len(content)
 		offset += int64(photo.size)
-		photo.content = nil
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	return tx.Commit()
 }
