@@ -1235,11 +1235,14 @@ function updatePurchaseTotal() {
   byId("purchase-cartons").textContent = packingKnown ? `合计 ${numbers.format(cartons)} 箱` : "总箱数待确认";
 }
 
+// Round the catalog cost directly so decimal ties such as 0.00015 round up to 0.0002.
+const purchasePriceFormat = new Intl.NumberFormat("en-US", { useGrouping: false, maximumFractionDigits: 4 });
+
 function prefillPurchasePrice(line) {
   const id = Number(line.querySelector('[name="productId"]').value);
   const code = line.querySelector('[name="skuCode"]').value;
   const sku = state.products.find((item) => item.id === id)?.skus.find((item) => item.code === code);
-  line.querySelector('[name="unitPrice"]').value = sku ? Math.round(sku.cost * 10000) / 10000 : "";
+  line.querySelector('[name="unitPrice"]').value = sku ? purchasePriceFormat.format(sku.cost) : "";
 }
 
 function renderPurchaseSkuOptions() {
