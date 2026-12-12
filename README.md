@@ -102,6 +102,8 @@ quote_sku {"productId":123,"skuCode":"BOX-S"}
 
 `search_products` 按商品名称、SKU 编码或 SKU 名称做子串匹配，搜索时忽略大小写，保留重音符号。例如输入 `été` 可找到 `ÉTÉ`。调用 `update_sku` 或 `quote_sku` 时，仍须使用商品档案中的完整原始编码。
 
+旧商品有多个 SKU 共用编码时，先调用 `get_product`，从完整的 `skus` 列表中按顺序找到目标规格，序号从 1 开始。调用 `quote_sku` 时同时传入 `skuNumber` 和该次返回的 `revision`。例如，商品版本为 7、目标规格在第 3 位时，可调用 `quote_sku {"productId":123,"skuCode":"BOX-S","skuNumber":3,"revision":7}`。若商品已更新，请重新读取并核对规格后再报价。
+
 更新时省略的字段会保留。用 `update_product` 将 `categoryId` 设为 `0` 可取消分类。用 `update_sku` 的 `clearOverrides` 指定要恢复继承的物流字段，例如 `["weight", "unitsPerCarton"]`。图片上传与记录删除通过网页操作。
 
 ## 商品与定价
@@ -110,7 +112,7 @@ quote_sku {"productId":123,"skuCode":"BOX-S"}
 
 旧档案中，同一商品有多个规格共用编码时，「商品档案」和「商品定价」会在这些规格前显示保存时的序号。输入完整编码仍匹配多个同码规格时，请先选择具体规格。报价使用所选规格的采购成本和箱规。商品更新后，请按提示重新选择 SKU。
 
-调用 `GET /api/products/:id/quotes` 时，可在 `sku` 原始编码之外传入 `skuNumber` 和 `revision`。`skuNumber` 是商品详情或摘要中从 1 开始的 SKU 序号，`revision` 是同一次读取的商品版本。按序号查询缺少版本返回 `428`，版本过期返回 `409`，序号与编码不匹配返回 `404`。只传编码或使用 MCP `quote_sku` 时，仍按第一个完全匹配的规格报价。
+调用 `GET /api/products/:id/quotes` 时，可在 `sku` 原始编码之外传入 `skuNumber` 和 `revision`。`skuNumber` 是商品详情或摘要中从 1 开始的 SKU 序号，`revision` 是同一次读取的商品版本。按序号查询缺少版本返回 `428`，版本过期返回 `409`，序号与编码不匹配返回 `404`。省略序号时，HTTP 报价和 MCP `quote_sku` 都使用第一个编码完全匹配的规格。
 
 在「商品分类」添加、改名或删除分类后，切回商品表单即可看到更新后的选项。分类改名会同步显示在关联商品中。删除分类前，需要为关联商品更换或清除分类。若草稿中选择的分类已删除，请重新选择分类或明确选择「未分类」后再保存。
 

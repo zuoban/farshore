@@ -29,13 +29,19 @@ type exchangeRateChanges struct {
 	AutoSync        *bool    `json:"autoSync,omitempty" jsonschema:"Enable or disable automatic synchronization"`
 }
 
+type skuQuoteInput struct {
+	skuLookup
+	SKUNumber *int   `json:"skuNumber,omitempty" jsonschema:"One-based position in the full skus array from get_product. Supply revision with it. Omit to use the first exact code match"`
+	Revision  *int64 `json:"revision,omitempty" jsonschema:"Product revision from the same get_product result. Required with skuNumber. A changed product must be read again"`
+}
+
 func registerPricingTools(server *mcp.Server, data *store, rates *exchangeRates) {
 	addMCPTool(server, "list_markets", "List market-platform configurations and pricing settings. Fixed costs are in CNY. If fixedFeePending is true, the previous fixed cost is awaiting an exchange rate.", true, listMCPItems(data.markets))
 	addMCPTool(server, "save_market", "Create a market-platform configuration or update its supplied fields.", false, data.saveMCPMarket)
 	addMCPTool(server, "list_exchange_rates", "List manual and last synchronized exchange rates and timestamps by currency.", true, listMCPItems(data.exchangeRates))
 	addMCPTool(server, "save_exchange_rate", "Create a currency rate or update its manual fallback and automatic sync settings.", false, data.saveMCPExchangeRate)
 	addMCPTool(server, "sync_exchange_rates", "Fetch the latest public rates for all currencies with automatic sync enabled.", false, rates.syncMCPExchangeRates)
-	addMCPTool(server, "quote_sku", "Calculate prices and profits across configured markets. Each quote includes the exchange-rate source, last successful sync in Unix milliseconds, and whether the rate is stale.", true, data.quoteMCPSKU)
+	addMCPTool(server, "quote_sku", "Calculate prices and profits across configured markets. For repeated SKU codes, use skuNumber and revision from get_product. Each quote includes the exchange-rate source, last successful sync in Unix milliseconds, and whether the rate is stale.", true, data.quoteMCPSKU)
 }
 
 func (data *store) saveMCPMarket(ctx context.Context, input marketChanges) (market, error) {
@@ -127,10 +133,22 @@ func (rates *exchangeRates) syncMCPExchangeRates(ctx context.Context, _ struct{}
 	return listMCPItems(rates.data.exchangeRates)(ctx, struct{}{})
 }
 
-func (data *store) quoteMCPSKU(ctx context.Context, input skuLookup) (skuQuotes, error) {
+func (data *store) quoteMCPSKU(ctx context.Context, input skuQuoteInput) (skuQuotes, error) {
 	if err := validMCPID(input.ProductID); err != nil {
 		return skuQuotes{}, err
 	}
-	result, err := data.quotesForSKU(ctx, input.ProductID, quoteSelection{code: input.SKUCode})
+	selection := quoteSelection{code: input.SKUCode}
+	assignIfSet(&selection.number, input.SKUNumber)
+	assignIfSet(&selection.revision, input.Revision)
+	if input.SKUNumber != nil && selection.number < 1 {
+		return skuQuotes{}, errors.New("SKU 序号须为正整数")
+	}
+	if (input.SKUNumber != nil || input.Revision != nil) && selection.revision < 1 {
+		return skuQuotes{}, errors.New("请提供 get_product 返回的商品版本号（revision）")
+	}
+	result, err := data.quotesForSKU(ctx, input.ProductID, selection)
+	if input.SKUNumber != nil && errors.Is(err, sql.ErrNoRows) {
+		return skuQuotes{}, errors.New("未找到匹配的 SKU，请用 get_product 核对商品 ID、SKU 序号和编码")
+	}
 	return result, mcpStorageError(err)
 }

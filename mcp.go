@@ -84,7 +84,7 @@ func mcpStorageError(err error) error {
 		return errors.New("未找到记录，请检查 ID 或 SKU 编码")
 	case errors.Is(err, errExchangeUnavailable):
 		return errExchangeUnavailable
-	case errors.Is(err, errMissingCategory), errors.Is(err, errDuplicateCategory),
+	case errors.Is(err, errProductConflict), errors.Is(err, errMissingCategory), errors.Is(err, errDuplicateCategory),
 		errors.Is(err, errMissingExchangeRate), errors.Is(err, errExchangeSyncBusy), errors.Is(err, errInvalidImages):
 		return err
 	default:

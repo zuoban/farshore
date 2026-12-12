@@ -532,7 +532,7 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	if err := data.recordRateSync(t.Context(), map[string]float64{"USD": 8}, now.Add(-time.Hour).UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
-	quote, err := data.quoteMCPSKU(t.Context(), lookup)
+	quote, err := data.quoteMCPSKU(t.Context(), skuQuoteInput{skuLookup: lookup})
 	if err != nil || len(quote.Quotes) != 2 || quote.Quotes[0].RateInfo.Source != "coinbase" || !quote.Quotes[0].RateInfo.Stale {
 		t.Fatalf("expected an expired rate in the MCP quote: %+v, %v", quote, err)
 	}

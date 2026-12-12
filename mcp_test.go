@@ -223,6 +223,59 @@ func TestMCPManagement(t *testing.T) {
 		rows[3][1] != "BOX-M" || rows[3][12] == "" || rows[3][16] != "可报价" {
 		t.Fatalf("expected only BOX-L to be awaiting packing: %v", rows)
 	}
+
+	// Legacy products can have the same code at nonadjacent positions.
+	updated.SKUs[2].Code = "BOX-S"
+	updated.SKUs[2].Cost = 28.75
+	if err := data.saveProduct(ctx, &updated, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	var legacy product
+	call("get_product", map[string]any{"productId": id}, &legacy)
+	if first := quoteFor("BOX-S"); first.PurchaseCost != 35 || first.UnitsPerCarton != 12 {
+		t.Fatalf("expected the first match without a number: %+v", first)
+	}
+	byNumber := map[string]any{"productId": id, "skuCode": "BOX-S", "skuNumber": 3, "revision": legacy.Revision}
+	var third skuQuotes
+	call("quote_sku", byNumber, &third)
+	if third.Revision != legacy.Revision || third.PurchaseCost != 28.75 || third.UnitsPerCarton != 24 ||
+		len(third.Quotes) != 1 || third.Quotes[0].Amounts == nil || third.Quotes[0].Amounts.FreightCNY != 1.25 ||
+		third.Quotes[0].Amounts.Display.Price != "5.56" {
+		t.Fatalf("expected the third SKU's cost and packing: %+v", third)
+	}
+	rejectQuote := func(args map[string]any, reason string) {
+		t.Helper()
+		args["productId"], args["skuCode"] = id, "BOX-S"
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "quote_sku", Arguments: args})
+		if err != nil || !result.IsError || len(result.Content) == 0 {
+			t.Fatalf("expected quote error for %v: %+v, %v", args, result, err)
+		}
+		message, ok := result.Content[0].(*mcp.TextContent)
+		if !ok || !strings.Contains(message.Text, reason) {
+			t.Fatalf("expected %q for %v, got %+v", reason, args, result.Content[0])
+		}
+	}
+	rejectQuote(map[string]any{"skuNumber": 3}, "版本号")
+	rejectQuote(map[string]any{"revision": 0}, "版本号")
+	rejectQuote(map[string]any{"skuNumber": 3, "revision": -1}, "版本号")
+	for _, number := range []int{0, -1, 2, 4} {
+		rejectQuote(map[string]any{"skuNumber": number, "revision": legacy.Revision}, "序号")
+	}
+	updated.SKUs[0], updated.SKUs[2] = updated.SKUs[2], updated.SKUs[0]
+	if err := data.saveProduct(ctx, &updated, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	rejectQuote(byNumber, "商品已更新")
+	rejectQuote(map[string]any{"revision": legacy.Revision}, "商品已更新")
+
+	var reloaded product
+	call("get_product", map[string]any{"productId": id}, &reloaded)
+	byNumber["revision"] = reloaded.Revision
+	var current skuQuotes
+	call("quote_sku", byNumber, &current)
+	if current.Revision != reloaded.Revision || current.PurchaseCost != 35 || current.UnitsPerCarton != 12 {
+		t.Fatalf("expected the new third SKU after reloading: %+v", current)
+	}
 }
 
 func decodeMCPResult(t *testing.T, content, output any) {
