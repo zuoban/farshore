@@ -26,11 +26,11 @@ type orderProfitInput struct {
 }
 
 type orderProfitItem struct {
-	ProductID int64  `json:"productId"`
-	SKUCode   string `json:"skuCode"`
-	SKUNumber *int   `json:"skuNumber,omitempty"`
-	Revision  int64  `json:"revision,omitempty"`
-	Quantity  int    `json:"quantity"`
+	ProductID int64            `json:"productId"`
+	SKUCode   string           `json:"skuCode"`
+	SKUNumber positiveIntInput `json:"skuNumber,omitempty"`
+	Revision  positiveIntInput `json:"revision,omitempty"`
+	Quantity  int              `json:"quantity"`
 }
 
 type orderProfitLine struct {
@@ -76,11 +76,14 @@ func (input orderProfitInput) validate() error {
 		if item.ProductID <= 0 || item.SKUCode == "" || !fits(item.SKUCode, 80) || item.Quantity < 1 || item.Quantity > 1_000_000 {
 			return fmt.Errorf("第 %d 行需要选择商品和 SKU，并填写 1 到 100 万之间的整数数量", index+1)
 		}
-		if item.SKUNumber != nil && *item.SKUNumber < 1 {
-			return fmt.Errorf("第 %d 行的 SKU 序号须为正整数", index+1)
+		if item.SKUNumber < 0 {
+			return fmt.Errorf("第 %d 行的 SKU 序号须为正整数，且不能重复提供", index+1)
 		}
-		if item.Revision < 0 || (item.SKUNumber != nil && item.Revision == 0) {
-			return fmt.Errorf("第 %d 行请提供有效的商品版本号", index+1)
+		if item.Revision < 0 {
+			return fmt.Errorf("第 %d 行的商品版本号须为正整数，且不能重复提供", index+1)
+		}
+		if item.SKUNumber != 0 && item.Revision == 0 {
+			return fmt.Errorf("第 %d 行按 SKU 序号选择规格时须提供商品版本号", index+1)
 		}
 	}
 	return nil
@@ -160,11 +163,11 @@ func (data *store) orderProfit(ctx context.Context, input orderProfitInput) (ord
 			return err
 		}
 		item := input.Items[index]
-		if item.Revision != 0 && item.Revision != revision {
+		if item.Revision != 0 && int64(item.Revision) != revision {
 			return fmt.Errorf("第 %d 行：%w", index+1, errProductConflict)
 		}
 		if !cost.Valid {
-			if item.SKUNumber != nil {
+			if item.SKUNumber != 0 {
 				return fmt.Errorf("%w：第 %d 行的 SKU 序号与编码不匹配", errOrderProfitInput, index+1)
 			}
 			return fmt.Errorf("%w：第 %d 行的商品或 SKU 已不存在", errOrderProfitInput, index+1)
@@ -208,6 +211,12 @@ func (data *store) orderProfit(ctx context.Context, input orderProfitInput) (ord
 }
 
 func (data *store) calculateOrderProfit(ctx *gin.Context) {
+	for _, name := range []string{"skuNumber", "revision"} {
+		if _, present := ctx.GetQuery(name); present {
+			badRequest(ctx, fmt.Errorf("请在 JSON 的订单明细中提供 %s", name))
+			return
+		}
+	}
 	var input orderProfitInput
 	if err := readJSON(ctx, &input); err != nil {
 		badRequest(ctx, err)

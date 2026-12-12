@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -149,7 +150,7 @@ func TestOrderProfit(t *testing.T) {
 	// The third SKU has the same code as the first, but its own cost and packing.
 	numbered := orderProfitInput{Currency: "CNY", Received: new(300.0), MarketID: profile.ID, Items: []orderProfitItem{
 		line(first.ID, "BLUE", 1),
-		{ProductID: first.ID, SKUCode: "BLUE", SKUNumber: new(3), Revision: first.Revision, Quantity: 2},
+		{ProductID: first.ID, SKUCode: "BLUE", SKUNumber: 3, Revision: positiveIntInput(first.Revision), Quantity: 2},
 	}}
 	check(numbered, orderProfitResult{
 		ExchangeRate: 1, RateInfo: quoteRateInfo{Source: "fixed"}, ReceivedCNY: 300, TotalCostCNY: 255, ProfitCNY: 45,
@@ -159,21 +160,50 @@ func TestOrderProfit(t *testing.T) {
 			{114, 228, orderProfitLineDisplay{"114.00000000", "228.00"}},
 		},
 	})
-	for _, n := range []int{-1, 0, 2, 4} {
-		numbered.Items[1].SKUNumber = &n
-		if response := sendProfit(numbered, http.StatusBadRequest); !strings.Contains(response.Body.String(), "第 2 行") {
-			t.Fatalf("expected the invalid SKU number %d on line 2: %s", n, response.Body)
+
+	// Raw JSON preserves explicit zero, null and duplicate keys on the second line.
+	payload := func(fields string) []byte {
+		if fields != "" {
+			fields = "," + fields
+		}
+		return fmt.Appendf(nil, `{"currency":"CNY","received":300,"items":[
+			{"productId":%d,"skuCode":"BLUE","quantity":1},
+			{"productId":%d,"skuCode":"BLUE","quantity":2%s}]}`, first.ID, first.ID, fields)
+	}
+	reject := func(fields, reason string) {
+		t.Helper()
+		response := send("/api/order-profit", payload(fields), cookie, http.StatusBadRequest)
+		if !strings.Contains(response.Body.String(), "第 2 行") || !strings.Contains(response.Body.String(), reason) {
+			t.Fatalf("expected %s on line 2 for %s: %s", reason, fields, response.Body)
 		}
 	}
-	numbered.Items[1].SKUNumber = new(3)
-	for _, revision := range []int64{0, -1} {
-		numbered.Items[1].Revision = revision
-		if response := sendProfit(numbered, http.StatusBadRequest); !strings.Contains(response.Body.String(), "第 2 行") {
-			t.Fatalf("expected the invalid revision %d on line 2: %s", revision, response.Body)
-		}
+	version := fmt.Sprintf(`"revision":%d`, first.Revision)
+	for _, value := range []string{"null", "0", "-1", "1.5", `"1"`, "9223372036854775808"} {
+		reject(`"skuNumber":`+value+`,`+version, "SKU 序号")
+		reject(`"revision":`+value, "商品版本号")
+		reject(`"skuNumber":3,"revision":`+value, "商品版本号")
 	}
+	reject(`"skuNumber":3`, "商品版本号")
+	reject(`"skuNumber":2,`+version, "序号与编码不匹配")
+	reject(`"skuNumber":4,`+version, "序号与编码不匹配")
+	reject(`"skuNumber":1,"skuNumber":3,`+version, "SKU 序号")
+	reject(`"skuNumber":3,"skuNumber":3,`+version, "SKU 序号")
+	reject(`"skuNumber":3,"skuNumber":null,`+version, "SKU 序号")
+	reject(`"revision":null,`+version, "商品版本号")
+	reject(version+`,`+version, "商品版本号")
+	reject(`"skuNumber":3,"revision":99,`+version, "商品版本号")
+	for _, query := range []string{"?skuNumber=3", "?revision=1"} {
+		send("/api/order-profit"+query, payload(""), cookie, http.StatusBadRequest)
+		send("/api/order-profit"+query, payload(`"skuNumber":3,`+version), cookie, http.StatusBadRequest)
+	}
+	// A revision without a number still guards a code-only lookup.
+	response := send("/api/order-profit", payload(version), cookie, http.StatusOK)
+	var byCode orderProfitResult
+	if err := json.Unmarshal(response.Body.Bytes(), &byCode); err != nil || byCode.TotalCostCNY != 75 {
+		t.Fatalf("expected both lines to use the first BLUE cost: %s, %v", response.Body, err)
+	}
+
 	// The code still matches after the two BLUE variants trade places.
-	numbered.Items[1].Revision = first.Revision
 	first.SKUs = append(first.SKUs, first.SKUs[0])
 	first.SKUs[0] = sku{Code: "BLUE", Name: "旧规格", Cost: 100}
 	if err := data.saveProduct(t.Context(), &first, nil, nil); err != nil {
@@ -181,6 +211,9 @@ func TestOrderProfit(t *testing.T) {
 	}
 	if response := sendProfit(numbered, http.StatusConflict); !strings.Contains(response.Body.String(), "第 2 行") {
 		t.Fatalf("expected a stale SKU selection on line 2: %s", response.Body)
+	}
+	if response := send("/api/order-profit", payload(version), cookie, http.StatusConflict); !strings.Contains(response.Body.String(), "第 2 行") {
+		t.Fatalf("expected a stale code-only selection on line 2: %s", response.Body)
 	}
 
 	input.Received = nil

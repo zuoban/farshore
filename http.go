@@ -649,6 +649,21 @@ func shippingMarkWriteError(ctx *gin.Context, revision int64, err error) {
 	}
 }
 
+// Zero means omitted. Keep malformed or repeated values distinct so validation
+// can report the affected field and line instead of silently using a default.
+type positiveIntInput int64
+
+func (n *positiveIntInput) UnmarshalJSON(raw []byte) error {
+	value, err := strconv.ParseInt(string(raw), 10, 64)
+	// The decoder calls this method again for each repeated field.
+	if err != nil || value < 1 || *n != 0 {
+		*n = -1
+	} else {
+		*n = positiveIntInput(value)
+	}
+	return nil
+}
+
 func readJSON(ctx *gin.Context, target any) error {
 	ctx.Request.Body = http.MaxBytesReader(ctx.Writer, ctx.Request.Body, maxJSONSize)
 	if err := decodeJSON(ctx.Request.Body, target); err != nil {

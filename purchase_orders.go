@@ -100,27 +100,12 @@ func (line purchaseLine) subtotalCents() int64 {
 	return (line.Quantity*line.UnitPrice10000 + 50) / 100
 }
 
-// Zero means the client omitted the snapshot revision. Keep invalid inputs
-// distinct so validate can identify the affected mark or line in the response.
-type snapshotRevision int64
-
-func (r *snapshotRevision) UnmarshalJSON(raw []byte) error {
-	value, err := strconv.ParseInt(string(raw), 10, 64)
-	// The decoder calls this method again for each repeated field.
-	if err != nil || value < 1 || *r != 0 {
-		*r = -1
-	} else {
-		*r = snapshotRevision(value)
-	}
-	return nil
-}
-
 type purchaseOrderInput struct {
 	Date                 string              `json:"date"`
 	Supplier             string              `json:"supplier"`
 	Notes                string              `json:"notes"`
 	ShippingMarkID       *int64              `json:"shippingMarkId,omitempty"` // Omitted: keep snapshot. Zero: remove.
-	ShippingMarkRevision snapshotRevision    `json:"shippingMarkRevision,omitempty"`
+	ShippingMarkRevision positiveIntInput    `json:"shippingMarkRevision,omitempty"`
 	Revision             int64               `json:"revision"`
 	Lines                []purchaseLineInput `json:"lines"`
 }
@@ -129,7 +114,7 @@ type purchaseLineInput struct {
 	Number         int              `json:"number"`
 	ProductID      int64            `json:"productId"`
 	SKUCode        string           `json:"skuCode"`
-	Revision       snapshotRevision `json:"revision,omitempty"` // Product revision for a new line, independent of the order revision.
+	Revision       positiveIntInput `json:"revision,omitempty"` // Product revision for a new line, independent of the order revision.
 	Quantity       int64            `json:"quantity"`
 	UnitPrice10000 *int64           `json:"unitPrice10000"`
 }
