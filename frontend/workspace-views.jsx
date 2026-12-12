@@ -93,12 +93,13 @@ function PricingView() {
             <div className="surface-bar">
               <h2 id="quote-list-title">平台定价</h2>
               <div className="table-actions">
-                <Button variant="outline" asChild><a id="quote-export" download hidden>导出商品全部 SKU</a></Button>
+                <Button id="quote-export" type="button" variant="outline" busyIndicator busyLabel="正在导出报价" hidden>导出商品全部 SKU</Button>
                 <Button variant="ghost" asChild>
                   <a href="#markets">管理市场与平台 <ArrowRightIcon className="icon" aria-hidden="true" /></a>
                 </Button>
               </div>
             </div>
+            <StatusAlert id="quote-export-status" role="alert" className="tw:mx-4 tw:mb-4 tw:w-auto" hidden />
             <div id="quote-table" hidden />
             <Empty id="no-profiles" className="tw:min-h-44" hidden>
               <EmptyHeader>
@@ -168,8 +169,8 @@ function PurchaseEditorView({ dateRef }) {
           <a href="#purchase-orders"><ArrowRightIcon className="icon" aria-hidden="true" />返回采购单</a>
         </Button>
         <h1 id="purchase-editor-title" tabIndex={-1}>新建采购单</h1>
-        <Button variant="outline" asChild>
-          <a id="export-purchase-labels" download hidden><TagIcon className="icon" aria-hidden="true" />导出标签</a>
+        <Button id="export-purchase-labels" type="button" variant="outline" busyIndicator hidden>
+          <TagIcon className="icon tw:group-aria-busy/button:hidden" aria-hidden="true" />导出标签
         </Button>
       </header>
       <StatusAlert id="purchase-load-status" className="quote-status" hidden />

@@ -96,7 +96,7 @@ const lineCatalogFields = "[data-catalog-field] > select";
 const editorLineRoots = new WeakMap();
 mountCatalogPicker(quoteProduct, productPickerOptions);
 mountCatalogPicker(quoteSKU, skuPickerOptions);
-const quoteExport = byId("quote-export");
+const setQuoteExport = bindReportExport("quote-export", "quote-export-status");
 const profitForm = byId("order-profit-form");
 bindCatalogValidation(profitForm);
 const profitLines = byId("profit-lines");
@@ -123,6 +123,7 @@ const skuLabelGraphemes = typeof Intl.Segmenter === "function" ? new Intl.Segmen
 let skuLabelProduct;
 let skuLabelRequest = 0;
 const purchaseForm = byId("purchase-form");
+const setLabelExport = bindReportExport("export-purchase-labels", "purchase-load-status");
 bindCatalogValidation(purchaseForm);
 const purchaseLines = byId("purchase-lines");
 const purchaseFilters = byId("purchase-filters");
@@ -192,7 +193,53 @@ async function request(path, options = {}, responseType = "json") {
   return payload;
 }
 
+function downloadBlob(blob, filename) {
+  const link = node("a");
+  const url = URL.createObjectURL(blob);
+  link.href = url;
+  link.download = filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function bindReportExport(buttonId, statusId) {
+  const button = byId(buttonId);
+  const status = byId(statusId);
+  let report;
+  function setBusy(busy) {
+    button.disabled = busy;
+    setButtonBusy(button, busy);
+  }
+  button.addEventListener("click", async () => {
+    if (!report || button.disabled) return;
+    const { path, filename, controller } = report;
+    const { signal } = controller;
+    setBusy(true);
+    alertMessage(status);
+    try {
+      const blob = await request(path, { signal }, "blob");
+      if (!signal.aborted && !workspace.hidden) downloadBlob(blob, filename);
+    } catch (error) {
+      if (!signal.aborted && !workspace.hidden) {
+        const reason = error.status ? error.message : "请检查网络连接后重试";
+        alertMessage(status, `导出失败，${reason}`, "destructive");
+      }
+    } finally {
+      if (!signal.aborted) setBusy(false);
+    }
+  });
+  return (path, filename) => {
+    if (path === report?.path) return;
+    report?.controller.abort();
+    report = path ? { path, filename, controller: new AbortController() } : undefined;
+    button.hidden = !report;
+    setBusy(false);
+    alertMessage(status);
+  };
+}
+
 async function showLogin() {
+  setQuoteExport();
   archiveSelection.clear();
   catalogRoot?.unmount();
   catalogRoot = undefined;
@@ -298,6 +345,10 @@ function closeWorkspaceTab(view) {
   const index = tabs.indexOf(view);
   if (index <= 0) return;
   workspaceTabs.delete(view);
+  if (view === "pricing") {
+    state.quoteRequest++;
+    setQuoteExport();
+  }
   if (view === "purchase-orders") resetPurchases();
   if (view === "order-profit") resetOrderProfit();
   const next = view === activeTab ? (tabs[index + 1] ?? tabs[index - 1]) : activeTab;
@@ -343,6 +394,7 @@ function navigate(focusHeading = false) {
   if (navView === "purchase-orders" && !revisit) {
     purchaseState.editorRequest++;
     if (purchaseRoute) openPurchaseEditor(purchaseRoute[1]);
+    else setLabelExport();
   }
   for (const view of views) {
     const panel = byId(view);
@@ -576,12 +628,7 @@ async function transferProducts(archive) {
       const ids = [...archiveSelection];
       const blob = await request("/products/export", { method: "POST", body: { ids } }, "blob");
       if (workspace.hidden) return;
-      const link = node("a");
-      const url = URL.createObjectURL(blob);
-      link.href = url;
-      link.download = `farshore-products-${ids.length}.zip`;
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      downloadBlob(blob, `farshore-products-${ids.length}.zip`);
       notice(`已生成包含 ${ids.length} 个商品的 ZIP，可在另一台设备的「商品档案」中导入。`);
     }
   } catch (error) {
@@ -637,6 +684,8 @@ async function refreshRates() {
 
 function renderPricing() {
   const item = state.products.find((product) => product.id === state.selectedProduct) || state.products[0];
+  if (item?.skus.length) setQuoteExport(`/products/${item.id}/quotes.csv`, `farshore-quotes-${item.id}.csv`);
+  else setQuoteExport();
   byId("pricing-empty").hidden = Boolean(item);
   byId("pricing-content").hidden = !item;
   if (!item) {
@@ -679,8 +728,7 @@ async function loadQuotes(id, code, refresh = false) {
     byId("quote-units").textContent = numbers.format(unitsPerCarton);
     byId("quote-purchase").textContent = numbers.format(purchaseCost);
     flushSync(() => quoteTableRoot.render(quotes.length ? createElement(QuoteTable, { quotes }) : null));
-    quoteExport.href = `/api/products/${id}/quotes.csv`;
-    quoteExport.hidden = !quotes.length;
+    byId("quote-export").hidden = !quotes.length;
     byId("no-profiles").hidden = Boolean(quotes.length);
     byId("quote-table").hidden = !quotes.length;
     results.hidden = false;
@@ -838,6 +886,7 @@ function showOrderProfit(result, currency) {
 }
 
 function resetPurchases() {
+  setLabelExport();
   purchaseState.listRequest++;
   purchaseState.editorRequest++;
   Object.assign(purchaseState, { offset: 0, filters: "", order: null });
@@ -913,8 +962,7 @@ async function openPurchaseEditor(key) {
   const sequence = purchaseState.editorRequest;
   const status = byId("purchase-load-status");
   const isNew = key === "new";
-  const exportLabels = byId("export-purchase-labels");
-  exportLabels.hidden = true;
+  setLabelExport();
   purchaseForm.hidden = true;
   setButtonBusy(byId("save-purchase"), false);
   purchaseForm.reset();
@@ -938,8 +986,7 @@ async function openPurchaseEditor(key) {
     }
     select.value = saved ? "saved" : "0";
     if (item?.lines.length) {
-      exportLabels.href = `/api${purchaseListPath}/${key}/labels.xlsx`;
-      exportLabels.hidden = false;
+      setLabelExport(`${purchaseListPath}/${key}/labels.xlsx`, `${purchaseNumber(key)}-labels.xlsx`);
     }
     purchaseForm.elements.date.value = item?.date || localPurchaseDate();
     fillForm(purchaseForm, item || {}, ["supplier", "notes"]);
@@ -2541,9 +2588,8 @@ purchaseLines.addEventListener("change", (event) => {
   }
 });
 function purchaseEdited() {
-  const link = byId("export-purchase-labels");
-  if (link.hidden) return;
-  link.hidden = true;
+  if (byId("export-purchase-labels").hidden) return;
+  setLabelExport();
   alertMessage(byId("purchase-load-status"), "采购单有未保存的更改，保存后可导出最新标签。");
 }
 
