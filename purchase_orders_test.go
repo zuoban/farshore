@@ -159,7 +159,7 @@ func TestPurchaseOrderHistory(t *testing.T) {
 	item := product{
 		Name:      "收纳盒",
 		Logistics: logistics{Weight: 0.2, Package: dimensions{15, 10, 5}, Carton: dimensions{60, 40, 50}, UnitsPerCarton: 20},
-		SKUs:      []sku{{Code: "BOX-S", Name: "小号", Notes: "分装\n勿压", Cost: 25}, {Code: "BOX-L", Name: "大号", Cost: 30}},
+		SKUs:      []sku{{Code: "BOX-S", Name: "小号", Notes: "分装\n勿压", Cost: 25}, {Code: "BOX-L-Ü", Name: "大号", Cost: 30}},
 	}
 	sampleImage := func(text string) upload {
 		t.Helper()
@@ -173,9 +173,9 @@ func TestPurchaseOrderHistory(t *testing.T) {
 	if err := data.saveProduct(t.Context(), &item, nil, map[int]upload{0: original}); err != nil {
 		t.Fatal(err)
 	}
-	input := purchaseOrderInput{Date: "2026-03-01", Supplier: " 深圳供货商 ", Notes: "首批", Lines: []purchaseLineInput{
+	input := purchaseOrderInput{Date: "2026-03-01", Supplier: " 深圳供货商 ÉTÉ ", Notes: "首批", Lines: []purchaseLineInput{
 		{ProductID: item.ID, SKUCode: "BOX-S", Quantity: 2, UnitPrice10000: new(int64(10025))},
-		{ProductID: item.ID, SKUCode: "BOX-L", Quantity: 3, UnitPrice10000: new(int64(20000))},
+		{ProductID: item.ID, SKUCode: item.SKUs[1].Code, Quantity: 3, UnitPrice10000: new(int64(20000))},
 	}}
 	input.Lines[1].SKUCode = "BOX-S"
 	send(http.MethodPost, path, input, http.StatusBadRequest)
@@ -185,7 +185,7 @@ func TestPurchaseOrderHistory(t *testing.T) {
 	if !strings.Contains(response.Body.String(), `"items":[]`) {
 		t.Fatalf("failed save left a purchase order: %s", response.Body)
 	}
-	input.Lines[1].SKUCode = "BOX-L"
+	input.Lines[1].SKUCode = item.SKUs[1].Code
 	response = send(http.MethodPost, path, input, http.StatusCreated)
 	var result struct{ ID int64 }
 	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result.ID == 0 {
@@ -202,16 +202,19 @@ func TestPurchaseOrderHistory(t *testing.T) {
 		return order
 	}
 	order := readOrder()
-	if order.TotalCents != 801 || order.LineCount != 2 || order.Supplier != "深圳供货商" || order.Lines[0].UnitPrice10000 != 10025 {
+	if order.TotalCents != 801 || order.LineCount != 2 || order.Supplier != "深圳供货商 ÉTÉ" || order.Lines[0].UnitPrice10000 != 10025 {
 		t.Fatalf("incorrect saved order: %+v", order)
 	}
-	for _, query := range []string{"?q=box-l&from=2026-03-01&to=2026-03-01", "?from=2026-03-01", "?to=2026-03-01", "?from=&to="} {
+	for _, query := range []string{
+		"?q=box-l&from=2026-03-01&to=2026-03-01", "?from=2026-03-01", "?to=2026-03-01", "?from=&to=",
+		"?q=été", "?q=L-ü", fmt.Sprintf("?q=CG-%06d", order.ID),
+	} {
 		listed := send(http.MethodGet, path+query, nil, http.StatusOK)
 		if !strings.Contains(listed.Body.String(), `"totalCents":"801"`) {
 			t.Fatalf("search %s missed the order: %s", query, listed.Body)
 		}
 	}
-	for _, query := range []string{"?from=2026-03-02", "?to=2026-02-28"} {
+	for _, query := range []string{"?from=2026-03-02", "?to=2026-02-28", "?q=ete", "?q=L-u"} {
 		excluded := send(http.MethodGet, path+query, nil, http.StatusOK)
 		if !strings.Contains(excluded.Body.String(), `"items":[]`) {
 			t.Fatalf("search %s returned the order: %s", query, excluded.Body)

@@ -102,10 +102,26 @@ func TestMCPManagement(t *testing.T) {
 		t.Fatal(err)
 	}
 	cover, skuImage := item.Images[0], item.SKUs[0].ImageID
-	var results productSearchResult
-	call("search_products", map[string]any{"query": "box-s", "limit": 1}, &results)
-	if len(results.Items) != 1 || results.Items[0].ID != id || results.NextOffset != nil {
-		t.Fatalf("unexpected search results: %+v", results)
+	var bag product
+	call("create_product", newProduct{
+		Name: "ÉTÉ 旅行袋", Logistics: item.Logistics,
+		SKUs: []newSKU{{Code: "MÜN-S", Name: "СИНИЙ"}, {Code: "MÜN-L", Name: "红色"}},
+	}, &bag)
+	for _, test := range []struct {
+		query  string
+		offset int
+		id     int64
+		next   *int
+	}{
+		{"", 0, id, new(1)}, {"", 1, bag.ID, nil},
+		{"box-s", 0, id, nil}, {" ÉTÉ ", 0, bag.ID, nil}, {"été", 0, bag.ID, nil},
+		{"mün-", 0, bag.ID, nil}, {"синий", 0, bag.ID, nil},
+	} {
+		var results productSearchResult
+		call("search_products", map[string]any{"query": test.query, "limit": 1, "offset": test.offset}, &results)
+		if len(results.Items) != 1 || results.Items[0].ID != test.id || !reflect.DeepEqual(results.NextOffset, test.next) {
+			t.Fatalf("unexpected search results for %q at offset %d: %+v", test.query, test.offset, results)
+		}
 	}
 	call("add_sku", map[string]any{"productId": id, "sku": newSKU{Code: "BOX-M", Name: "中号", Cost: 0}}, &item)
 	call("update_sku", map[string]any{"productId": id, "skuCode": "BOX-S", "cost": 35}, &item)

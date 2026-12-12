@@ -19,7 +19,7 @@ type skuLookup struct {
 }
 
 type productSearch struct {
-	Query  string `json:"query,omitempty" jsonschema:"Substring of the product name or any SKU code or name"`
+	Query  string `json:"query,omitempty" jsonschema:"Case-insensitive substring of the product name or any SKU code or name"`
 	Limit  int    `json:"limit,omitempty" jsonschema:"Page size from 1 to 100. Defaults to 25"`
 	Offset int    `json:"offset,omitempty" jsonschema:"Offset returned by the previous page"`
 }
@@ -105,10 +105,11 @@ func (data *store) searchMCPProducts(ctx context.Context, input productSearch) (
 	query := strings.ToLower(strings.TrimSpace(input.Query))
 	rows, err := data.db.QueryContext(ctx, `SELECT p.id, p.name, COALESCE(p.category_id, 0), COALESCE(c.name, '')
 		FROM products p LEFT JOIN categories c ON c.id=p.category_id
-		WHERE instr(lower(p.name), ?) > 0 OR EXISTS (
-			SELECT 1 FROM skus s WHERE s.product_id=p.id AND (instr(lower(s.code), ?) > 0 OR instr(lower(s.name), ?) > 0)
+		WHERE ?1='' OR instr(farshore_lower(p.name), ?1) > 0 OR EXISTS (
+			SELECT 1 FROM skus s WHERE s.product_id=p.id
+				AND (instr(farshore_lower(s.code), ?1) > 0 OR instr(farshore_lower(s.name), ?1) > 0)
 		)
-		ORDER BY p.id LIMIT ? OFFSET ?`, query, query, query, input.Limit+1, input.Offset)
+		ORDER BY p.id LIMIT ?2 OFFSET ?3`, query, input.Limit+1, input.Offset)
 	if err != nil {
 		return productSearchResult{}, mcpStorageError(err)
 	}

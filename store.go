@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"modernc.org/sqlite"
@@ -112,6 +114,17 @@ type store struct {
 	db              *sql.DB
 	workspaceID     string
 	quoteRateMaxAge time.Duration
+}
+
+func init() {
+	// SQLite's built-in lower() only handles ASCII. Match the Unicode mapping used for search terms.
+	sqlite.MustRegisterDeterministicScalarFunction("farshore_lower", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		text, ok := args[0].(string)
+		if !ok {
+			return nil, nil
+		}
+		return strings.ToLower(text), nil
+	})
 }
 
 func openStore(path string) (*store, error) {

@@ -175,10 +175,10 @@ func (data *store) listPurchaseOrders(ctx *gin.Context) {
 		(SELECT SUM((quantity * unit_price_10000 + 50) / 100) FROM purchase_order_lines WHERE order_id=p.id)
 		FROM purchase_orders p
 		WHERE p.purchase_date BETWEEN ?1 AND ?2
-		AND (?3='' OR instr(lower(p.supplier), lower(?3))>0 OR instr(lower(printf('CG-%06d', p.id)), lower(?3))>0 OR EXISTS (
-			SELECT 1 FROM purchase_order_lines WHERE order_id=p.id AND instr(lower(sku_code), lower(?3))>0
+		AND (?3='' OR instr(farshore_lower(p.supplier), ?3)>0 OR instr(printf('cg-%06d', p.id), ?3)>0 OR EXISTS (
+			SELECT 1 FROM purchase_order_lines WHERE order_id=p.id AND instr(farshore_lower(sku_code), ?3)>0
 		))
-		ORDER BY p.purchase_date DESC, p.id DESC LIMIT ?4 OFFSET ?5`, from, to, search, purchasePageSize+1, offset)
+		ORDER BY p.purchase_date DESC, p.id DESC LIMIT ?4 OFFSET ?5`, from, to, strings.ToLower(search), purchasePageSize+1, offset)
 	if err != nil {
 		storageError(ctx, err)
 		return
