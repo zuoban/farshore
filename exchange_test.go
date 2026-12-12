@@ -17,15 +17,15 @@ func TestSyncedRateQuoteAtCentBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer data.db.Close()
-	want := map[string]string{"USD": "20.48", "EUR": "20.49"}
+	want := map[string]string{"USD": "20.48", "EUR": "20.49", "GBP": "20.49"}
 	for currency := range want {
 		if err := data.saveExchangeRate(ctx, &exchangeRate{Currency: currency, AutoSync: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	client := &http.Client{Transport: exchangeTransport(func(*http.Request) (*http.Response, error) {
-		// These two rates have the same float64 representation before inversion.
-		const body = `{"data":{"currency":"CNY","rates":{"USD":"0.16384","EUR":"0.16384000000000002"}}}`
+		// These decimals round to the same float64 before inversion, quoted or not.
+		const body = `{"data":{"currency":"CNY","rates":{"USD":"0.16384","EUR":"0.16384000000000002","GBP":0.16384000000000002}}}`
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}
 	service := exchangeRates{data: data, client: client}
@@ -54,15 +54,70 @@ func TestSyncedRateQuoteAtCentBoundary(t *testing.T) {
 }
 
 func TestExchangeRateProviderBounds(t *testing.T) {
+	body := `{"data":{"currency":"CNY","rates":{
+		"MIN":"1e8","MAX":"1e-8","LOW":"1e9","HGH":"1e-9","BAD":"1/2","NUL":"0","NEG":"-1",
+		"OBJ":{},"ARR":[1],"BLN":true,"NIL":null,"BIG":1e400,"TNY":1e-400
+	}}}`
 	service := exchangeRates{client: &http.Client{Transport: exchangeTransport(func(*http.Request) (*http.Response, error) {
-		const body = `{"data":{"currency":"CNY","rates":{
-			"MIN":"1e8","MAX":"1e-8","LOW":"1e9","HGH":"1e-9","BAD":"1/2","NUL":"0","NEG":"-1"
-		}}}`
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}}
 	rates, err := service.fetch(t.Context())
 	if err != nil || len(rates) != 2 || rates["MIN"] != 1e-8 || rates["MAX"] != 1e8 {
 		t.Fatalf("expected only the two inclusive rate bounds, got %v, %v", rates, err)
+	}
+	body = `{"data":{"currency":"CNY","rates":{"EUR":{},"JPY":null,"USD":0}}}`
+	if rates, err := service.fetch(t.Context()); err == nil || len(rates) != 0 {
+		t.Fatalf("expected a provider error with no usable rates, got %v, %v", rates, err)
+	}
+}
+
+func TestExchangeSyncPartialResponse(t *testing.T) {
+	ctx := t.Context()
+	data, err := openStore(filepath.Join(t.TempDir(), "rates.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer data.db.Close()
+	if _, err := data.db.Exec(`
+		INSERT INTO exchange_rates(currency, manual_rate, auto_sync, synced_rate, synced_at) VALUES
+			('EUR', 7, 1, 7.5, 1), ('JPY', 0.05, 1, NULL, 0), ('USD', 6, 1, NULL, 0);
+		INSERT INTO markets(name, platform, currency, freight_rate, fee_percent, fixed_fee, margin, decimals)
+			SELECT currency, '商城', currency, 0, 0, 0, 0, 2 FROM exchange_rates WHERE auto_sync=1;
+	`); err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Transport: exchangeTransport(func(*http.Request) (*http.Response, error) {
+		const body = `{"data":{"currency":"CNY","rates":{"EUR":{"error":"missing"},"JPY":false,"USD":"0.125"}}}`
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	service := exchangeRates{data: data, client: client}
+	if err := service.sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	profiles, err := data.markets(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := product{Logistics: logistics{UnitsPerCarton: 1}}
+	result := data.quoteSKU(item, sku{Cost: 60}, profiles, time.Now())
+	want := map[string]struct{ price, source string }{
+		"EUR": {"8.00", "coinbase"},
+		"JPY": {"1200.00", "manual_fallback"},
+		"USD": {"7.50", "coinbase"},
+	}
+	for _, quote := range result.Quotes {
+		currency, info := quote.Market.Currency, quote.RateInfo
+		expected := want[currency]
+		if quote.Amounts == nil || quote.Amounts.Display.Price != expected.price || info.Source != expected.source {
+			t.Fatalf("unexpected %s quote after partial sync: %+v, %+v", currency, quote.Amounts, info)
+		}
+		if info.AttemptedAt <= 1 || (info.SyncedAt == info.AttemptedAt) != (currency == "USD") {
+			t.Fatalf("only USD should report a successful update, got %s: %+v", currency, info)
+		}
+		delete(want, currency)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing quotes: %v", want)
 	}
 }
 

@@ -134,11 +134,13 @@ func (service *exchangeRates) fetch(ctx context.Context) (map[string]float64, er
 	}
 	var payload struct {
 		Data struct {
-			Currency string            `json:"currency"`
-			Rates    map[string]string `json:"rates"`
+			Currency string         `json:"currency"`
+			Rates    map[string]any `json:"rates"`
 		} `json:"data"`
 	}
-	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&payload); err != nil {
+	decoder := json.NewDecoder(io.LimitReader(response.Body, 1<<20))
+	decoder.UseNumber() // Keep unquoted rates exact until after inversion.
+	if err := decoder.Decode(&payload); err != nil {
 		return nil, err
 	}
 	if payload.Data.Currency != "CNY" {
@@ -146,10 +148,22 @@ func (service *exchangeRates) fetch(ctx context.Context) (map[string]float64, er
 	}
 	rates := make(map[string]float64)
 	var rate big.Rat
-	for currency, raw := range payload.Data.Rates {
+	for currency, value := range payload.Data.Rates {
+		if !currencyCode.MatchString(currency) {
+			continue
+		}
+		var raw string
+		switch v := value.(type) {
+		case string:
+			raw = v
+		case json.Number:
+			raw = v.String()
+		default:
+			continue
+		}
 		// ParseFloat rejects fractions such as "1/2" that big.Rat would accept.
 		perCNY, err := strconv.ParseFloat(raw, 64)
-		if err != nil || !positive(perCNY, 100000000) || !currencyCode.MatchString(currency) {
+		if err != nil || !positive(perCNY, 100000000) {
 			continue
 		}
 		// Invert the original decimal so a quote on an exact cent doesn't round up again.
