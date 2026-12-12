@@ -303,10 +303,7 @@ func addPurchaseLabelPicture(book *excelize.File, sheet, cell, alt string, data 
 
 func purchasePhotoThumbnail(file upload) ([]byte, image.Point, error) {
 	content := file.content
-	if file.mediaType == "image/webp" {
-		content = webPFirstFrame(content)
-	}
-	config, _, err := image.DecodeConfig(bytes.NewReader(content))
+	config, format, err := image.DecodeConfig(bytes.NewReader(content))
 	if err != nil {
 		return nil, image.Point{}, err
 	}
@@ -314,19 +311,40 @@ func purchasePhotoThumbnail(file upload) ([]byte, image.Point, error) {
 		int64(config.Width)*int64(config.Height) > 40_000_000 {
 		return nil, image.Point{}, fmt.Errorf("采购单 SKU 图片尺寸无效")
 	}
-	original, format, err := image.Decode(bytes.NewReader(content))
+	canvas := image.Pt(config.Width, config.Height)
+	var offset image.Point
+	if format == "webp" {
+		content, offset, err = webPFirstFrame(content, canvas)
+		if err != nil {
+			return nil, image.Point{}, err
+		}
+	}
+	original, _, err := image.Decode(bytes.NewReader(content))
 	if err != nil {
 		return nil, image.Point{}, err
 	}
+	// GIF bounds already include the frame offset. A standalone WebP frame starts at zero.
 	bounds := original.Bounds()
-	size := bounds.Size()
-	if longest := max(size.X, size.Y); longest > purchasePhotoMaxPixels {
-		size = image.Pt(max(1, size.X*purchasePhotoMaxPixels/longest), max(1, size.Y*purchasePhotoMaxPixels/longest))
+	if bounds.Empty() {
+		return nil, image.Point{}, image.ErrFormat
+	}
+	frame := bounds.Add(offset)
+	if longest := max(canvas.X, canvas.Y); longest > purchasePhotoMaxPixels {
+		size := image.Pt(max(1, canvas.X*purchasePhotoMaxPixels/longest), max(1, canvas.Y*purchasePhotoMaxPixels/longest))
+		// Round outwards so even a one-pixel frame at the edge survives downscaling.
+		target := image.Rect(
+			frame.Min.X*size.X/canvas.X, frame.Min.Y*size.Y/canvas.Y,
+			(frame.Max.X*size.X+canvas.X-1)/canvas.X, (frame.Max.Y*size.Y+canvas.Y-1)/canvas.Y,
+		)
 		thumbnail := image.NewNRGBA(image.Rectangle{Max: size})
-		draw.CatmullRom.Scale(thumbnail, thumbnail.Bounds(), original, bounds, draw.Src, nil)
+		draw.CatmullRom.Scale(thumbnail, target, original, bounds, draw.Src, nil)
+		original = thumbnail
+	} else if bounds.Size() != canvas {
+		thumbnail := image.NewNRGBA(image.Rectangle{Max: canvas})
+		draw.Draw(thumbnail, frame, original, bounds.Min, draw.Src)
 		original = thumbnail
 	} else if format == "png" {
-		return content, size, nil
+		return content, canvas, nil
 	}
 	if format == "jpeg" {
 		// Rotate after downscaling so the extra buffer is bounded by the thumbnail size.

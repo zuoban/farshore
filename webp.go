@@ -1,16 +1,23 @@
 package main
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+	"image"
+)
 
-func webPDimensions(content []byte) (width, height int) {
+func webPChunks(content []byte) []byte {
 	if len(content) < 12 || string(content[:4]) != "RIFF" || string(content[8:12]) != "WEBP" {
-		return 0, 0
+		return nil
 	}
 	size := binary.LittleEndian.Uint32(content[4:8])
 	if size < 4 || uint64(size) > uint64(len(content)-8) {
-		return 0, 0
+		return nil
 	}
-	kind, chunk, remaining := nextWebPChunk(content[12 : 8+int(size)])
+	return content[12 : 8+int(size)]
+}
+
+func webPDimensions(content []byte) (width, height int) {
+	kind, chunk, remaining := nextWebPChunk(webPChunks(content))
 	if kind != "VP8X" {
 		return webPBitstreamDimensions(kind, chunk)
 	}
@@ -49,13 +56,18 @@ func webPDimensions(content []byte) (width, height int) {
 	return width, height
 }
 
+// ANMF stores both offsets in units of two pixels.
+func webPFrameOffset(frame []byte) image.Point {
+	return image.Pt(2*webPUint24(frame[:3]), 2*webPUint24(frame[3:6]))
+}
+
 func validWebPFrame(frame []byte, canvasWidth, canvasHeight int) bool {
 	if len(frame) < 16 {
 		return false
 	}
-	left, top := 2*webPUint24(frame[:3]), 2*webPUint24(frame[3:6])
+	offset := webPFrameOffset(frame)
 	width, height := webPUint24(frame[6:9])+1, webPUint24(frame[9:12])+1
-	if left+width > canvasWidth || top+height > canvasHeight {
+	if offset.X+width > canvasWidth || offset.Y+height > canvasHeight {
 		return false
 	}
 	hasImage := false
@@ -104,18 +116,21 @@ func webPBitstreamDimensions(kind string, chunk []byte) (width, height int) {
 	return 0, 0
 }
 
-// webPFirstFrame wraps the first animation frame as a still WebP for the image decoder.
-func webPFirstFrame(content []byte) []byte {
-	if len(content) < 12 || string(content[:4]) != "RIFF" || string(content[8:12]) != "WEBP" {
-		return content
+// webPFirstFrame wraps the first animation frame as a still WebP and keeps its canvas offset.
+func webPFirstFrame(content []byte, canvas image.Point) ([]byte, image.Point, error) {
+	kind, extended, remaining := nextWebPChunk(webPChunks(content))
+	if kind == "" {
+		return nil, image.Point{}, image.ErrFormat
 	}
-	kind, extended, remaining := nextWebPChunk(content[12:])
 	if kind != "VP8X" || len(extended) != 10 || extended[0]&0x02 == 0 {
-		return content
+		return content, image.Point{}, nil
 	}
 	for len(remaining) > 0 {
 		kind, frame, rest := nextWebPChunk(remaining)
-		if kind == "ANMF" && len(frame) > 16 {
+		if kind == "ANMF" {
+			if !validWebPFrame(frame, canvas.X, canvas.Y) {
+				return nil, image.Point{}, image.ErrFormat
+			}
 			still := make([]byte, 30, 30+len(frame)-16)
 			copy(still, "RIFF\x00\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00")
 			first, _, _ := nextWebPChunk(frame[16:])
@@ -125,11 +140,11 @@ func webPFirstFrame(content []byte) []byte {
 			copy(still[24:30], frame[6:12])
 			still = append(still, frame[16:]...)
 			binary.LittleEndian.PutUint32(still[4:8], uint32(len(still)-8))
-			return still
+			return still, webPFrameOffset(frame), nil
 		}
 		remaining = rest
 	}
-	return content
+	return nil, image.Point{}, image.ErrFormat
 }
 
 func webPUint24(content []byte) int {

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
+	"image/color"
+	"image/gif"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
@@ -756,6 +758,63 @@ func TestPurchaseLabelSnapshotSurvivesEdits(t *testing.T) {
 		if err != nil || len(photos) != 1 || !bytes.Equal(photos[0].File, images[i].content) {
 			t.Fatalf("expected the original photo at %s: %v", cell, err)
 		}
+	}
+}
+
+func TestPurchaseLabelGIFCanvas(t *testing.T) {
+	photo := func(frame image.Rectangle) purchaseLabelPhoto {
+		t.Helper()
+		first := image.NewPaletted(frame, color.Palette{color.White, color.Black})
+		second := image.NewPaletted(image.Rect(0, 0, 2, 2), first.Palette)
+		var src bytes.Buffer
+		if err := gif.EncodeAll(&src, &gif.GIF{
+			Config: image.Config{Width: 1536, Height: 768},
+			Image:  []*image.Paletted{first, second},
+			Delay:  []int{10, 10},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return purchaseLabelPhoto{upload: upload{mediaType: "image/gif", content: src.Bytes()}}
+	}
+	order := purchaseLabelSnapshot{
+		purchaseOrder: purchaseOrder{Lines: []purchaseLine{
+			{SKUCode: "BOX-S", SKUName: "小号", Quantity: 1},
+			{SKUCode: "BOX-M", SKUName: "中号", Quantity: 1},
+		}},
+		photos: []purchaseLabelPhoto{
+			photo(image.Rect(1534, 766, 1535, 767)), // Half a pixel after scaling, in the bottom right.
+			photo(image.Rect(0, 0, 0, 1)),           // Empty first frame, valid second frame.
+		},
+	}
+	content, err := order.workbook(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	book, err := excelize.OpenReader(content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer book.Close()
+	pictures, err := book.GetPictures(purchaseLabelSheet, "D2")
+	if err != nil || len(pictures) != 1 {
+		t.Fatalf("expected one SKU photo: %v", err)
+	}
+	img, err := png.Decode(bytes.NewReader(pictures[0].File))
+	if err != nil || img.Bounds().Size() != image.Pt(768, 384) {
+		t.Fatalf("expected a 768 × 384 GIF preview: %v", err)
+	}
+	for _, p := range []image.Point{{0, 0}, {766, 383}, {767, 382}, {767, 383}} {
+		_, _, _, alpha := img.At(p.X, p.Y).RGBA()
+		if (alpha != 0) != (p == image.Pt(767, 383)) {
+			t.Fatalf("unexpected alpha %d at %v", alpha, p)
+		}
+	}
+	format := pictures[0].Format
+	if format.OffsetX != purchaseLabelImagePadding || format.OffsetY != purchaseLabelImagePadding+purchaseLabelImageSize/4 {
+		t.Fatalf("GIF canvas is not centered: %+v", format)
+	}
+	if status, err := book.GetCellValue(purchaseLabelSheet, "D3"); err != nil || status != "SKU 图片无法读取" {
+		t.Fatalf("unexpected empty frame status %q: %v", status, err)
 	}
 }
 
