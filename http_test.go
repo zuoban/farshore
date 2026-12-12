@@ -11,6 +11,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"reflect"
 	"strconv"
@@ -297,16 +298,14 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	save := func(method, path string, item any, status int, imageFields ...string) *httptest.ResponseRecorder {
+	submitProducts := func(method, path string, payloads []string, status int, imageFields ...string) *httptest.ResponseRecorder {
 		t.Helper()
 		var buffer bytes.Buffer
 		form := multipart.NewWriter(&buffer)
-		payload, err := json.Marshal(item)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := form.WriteField("product", string(payload)); err != nil {
-			t.Fatal(err)
+		for _, payload := range payloads {
+			if err := form.WriteField("product", payload); err != nil {
+				t.Fatal(err)
+			}
 		}
 		for _, field := range imageFields {
 			if strings.HasPrefix(field, "sku-image-") {
@@ -331,6 +330,14 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 			t.Fatal(err)
 		}
 		return send(method, path, form.FormDataContentType(), &buffer, cookie, status)
+	}
+	save := func(method, path string, item any, status int, imageFields ...string) *httptest.ResponseRecorder {
+		t.Helper()
+		payload, err := json.Marshal(item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return submitProducts(method, path, []string{string(payload)}, status, imageFields...)
 	}
 
 	categoryResponse := send("POST", "/api/categories", "application/json", strings.NewReader(`{"name":" 家居 "}`), cookie, 201)
@@ -363,13 +370,24 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	unknownCategory.CategoryID = group.ID + 1
 	save("POST", "/api/products", unknownCategory, 400)
 	save("POST", "/api/products", item, 400, "images", "images")
-	saved := save("POST", "/api/products", item, 201, "images", "sku-image-0")
+	submitProducts("POST", "/api/products", nil, 400)
+	saved := save("POST", "/api/products?workspace="+status.WorkspaceID, item, 201, "images", "sku-image-0")
 	if err := json.Unmarshal(saved.Body.Bytes(), &item); err != nil {
 		t.Fatal(err)
 	}
 	productPath := "/api/products/" + strconv.FormatInt(item.ID, 10)
 	if item.CategoryID != group.ID || item.Category != group.Name {
 		t.Fatalf("expected the selected category on the saved product: %s", saved.Body)
+	}
+	payload := saved.Body.String()
+	query := "?product=" + url.QueryEscape(payload)
+	submitProducts("PUT", productPath+query, nil, 400)
+	edited := item
+	edited.Name = "不应保存"
+	save("PUT", productPath+query, edited, 400)
+	submitProducts("PUT", productPath, []string{payload, payload}, 400)
+	if res := submitProducts("PUT", productPath, []string{payload}, 400, "product"); !strings.Contains(res.Body.String(), "product") {
+		t.Fatalf("expected the mixed text and file field to be identified: %s", res.Body)
 	}
 	partial.product = item
 	partial.SKUs[0] = item.SKUs[0]
@@ -385,7 +403,7 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	unchanged := send("GET", productPath, "", nil, cookie, 200)
 	var afterRejection product
 	if err := json.Unmarshal(unchanged.Body.Bytes(), &afterRejection); err != nil || !reflect.DeepEqual(afterRejection, item) {
-		t.Fatalf("rejected cost changed the product: %s, %v", unchanged.Body, err)
+		t.Fatalf("rejected form changed the product: %s, %v", unchanged.Body, err)
 	}
 	send("DELETE", categoryPath, "", nil, cookie, 409)
 	send("PUT", categoryPath, "application/json", strings.NewReader(`{"name":"居家用品"}`), cookie, 200)

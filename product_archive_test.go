@@ -126,11 +126,11 @@ func TestProductArchiveTransfer(t *testing.T) {
 	if exported.Header().Get("Content-Type") != "application/zip" || !strings.Contains(exported.Header().Get("Content-Disposition"), "attachment") {
 		t.Fatal("expected a downloadable ZIP")
 	}
-	importZIP := func(data []byte, policy string, status int, wantError ...string) archiveImportResult {
+	submitZIP := func(path string, data []byte, status int, policies ...string) *httptest.ResponseRecorder {
 		t.Helper()
 		var body bytes.Buffer
 		form := multipart.NewWriter(&body)
-		if policy != "" {
+		for _, policy := range policies {
 			if err := form.WriteField("onConflict", policy); err != nil {
 				t.Fatal(err)
 			}
@@ -145,7 +145,15 @@ func TestProductArchiveTransfer(t *testing.T) {
 		if err := form.Close(); err != nil {
 			t.Fatal(err)
 		}
-		res := post(importer, "import", form.FormDataContentType(), &body, status)
+		return post(importer, path, form.FormDataContentType(), &body, status)
+	}
+	importZIP := func(data []byte, policy string, status int, wantError ...string) archiveImportResult {
+		t.Helper()
+		var policies []string
+		if policy != "" {
+			policies = []string{policy}
+		}
+		res := submitZIP("import?workspace="+destination.workspaceID, data, status, policies...)
 		for _, detail := range wantError {
 			if !strings.Contains(res.Body.String(), detail) {
 				t.Fatalf("import with %q: expected %q in error: %s", policy, detail, res.Body)
@@ -300,6 +308,16 @@ func TestProductArchiveTransfer(t *testing.T) {
 		t.Fatalf("default must skip existing products: %+v", got)
 	}
 	unchanged(raw, "unknown", http.StatusBadRequest)
+	before := catalog()
+	submitZIP("import", raw, http.StatusBadRequest, "overwrite", "skip")
+	submitZIP("import", raw, http.StatusBadRequest, "skip", "overwrite")
+	submitZIP("import", raw, http.StatusBadRequest, "overwrite", "overwrite")
+	submitZIP("import", raw, http.StatusBadRequest, "")
+	submitZIP("import?onConflict=overwrite", raw, http.StatusBadRequest)
+	submitZIP("import?onConflict=skip", raw, http.StatusBadRequest, "overwrite")
+	if !reflect.DeepEqual(before, catalog()) {
+		t.Fatal("an invalid conflict policy changed the local catalog")
+	}
 	delete(damaged.SKUs[1], "cost")
 	missingCost := rewrite(archiveProductName(2), damaged)
 	damaged.SKUs[1]["cost"] = nil

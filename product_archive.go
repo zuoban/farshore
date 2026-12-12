@@ -213,7 +213,11 @@ func (data *store) importProductArchive(c *gin.Context) {
 		badRequest(c, errors.New("请选择一个 ZIP 商品包"))
 		return
 	}
-	policy := c.DefaultPostForm("onConflict", "skip")
+	policy, err := multipartText(c.Request, "onConflict", "skip")
+	if err != nil {
+		badRequest(c, err)
+		return
+	}
 	if policy != "skip" && policy != "overwrite" {
 		badRequest(c, errors.New("已有商品的处理方式须为 skip（跳过）或 overwrite（覆盖）"))
 		return

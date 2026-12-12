@@ -182,6 +182,19 @@ func (data *store) copyProduct(ctx *gin.Context) {
 	ctx.JSON(http.StatusCreated, item)
 }
 
+// ParseMultipartForm merges query and body values into Form. Only the multipart
+// text field may supply product data or authorize an archive overwrite.
+func multipartText(r *http.Request, name, fallback string) (string, error) {
+	values := r.MultipartForm.Value[name]
+	if len(r.Form[name]) != len(values) || len(values) > 1 || len(r.MultipartForm.File[name]) != 0 {
+		return "", fmt.Errorf("请仅在表单中提交一个 %s 文本字段", name)
+	}
+	if len(values) == 0 {
+		return fallback, nil
+	}
+	return values[0], nil
+}
+
 func (data *store) writeProduct(ctx *gin.Context) {
 	id, ok := writeID(ctx)
 	if !ok {
@@ -199,7 +212,11 @@ func (data *store) writeProduct(ctx *gin.Context) {
 	}
 	form := ctx.Request.MultipartForm
 	defer form.RemoveAll()
-	payload := ctx.Request.FormValue("product")
+	payload, err := multipartText(ctx.Request, "product", "")
+	if err != nil {
+		badRequest(ctx, err)
+		return
+	}
 	var input struct {
 		product
 		CategoryID *int64     `json:"categoryId"`
@@ -219,7 +236,6 @@ func (data *store) writeProduct(ctx *gin.Context) {
 		ctx.JSON(http.StatusPreconditionRequired, gin.H{"error": "请先读取最新商品，保存时须提供其版本号"})
 		return
 	}
-	var err error
 	item.SKUs, err = parseSKUs(input.SKUs)
 	if err != nil {
 		badRequest(ctx, err)
