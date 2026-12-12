@@ -84,7 +84,8 @@ CREATE TABLE IF NOT EXISTS mcp_credentials (
 CREATE TABLE IF NOT EXISTS shipping_marks (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	name TEXT NOT NULL UNIQUE,
-	text TEXT NOT NULL
+	text TEXT NOT NULL,
+	revision INTEGER NOT NULL DEFAULT 1
 );
 ` + marketSchema + skuSchema + purchaseOrderSchema
 
@@ -169,7 +170,7 @@ func initializeStore(db *sql.DB) error {
 	if _, err := tx.Exec(schema); err != nil {
 		return err
 	}
-	var legacyShippingMark, purchasePacking, purchaseSKUNotes bool
+	var legacyShippingMark, shippingMarkRevision, purchasePacking, purchaseSKUNotes bool
 	var marketFreight, marketDiscount, marketFixedFeeCNY, legacyMarketRate, legacyAutoRate, legacyProductFreight, productLogistics, legacySKUs, legacyCategory, productRevision, purchaseProductID bool
 	if err := tx.QueryRow(`SELECT
 		EXISTS(SELECT 1 FROM pragma_table_info('markets') WHERE name = 'freight_rate'),
@@ -184,10 +185,18 @@ func initializeStore(db *sql.DB) error {
 		EXISTS(SELECT 1 FROM pragma_table_info('products') WHERE name = 'revision'),
 		EXISTS(SELECT 1 FROM pragma_table_info('purchase_order_lines') WHERE name = 'product_id'),
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'shipping_mark'),
+		EXISTS(SELECT 1 FROM pragma_table_info('shipping_marks') WHERE name = 'revision'),
 		EXISTS(SELECT 1 FROM pragma_table_info('purchase_order_lines') WHERE name = 'units_per_carton'),
 		EXISTS(SELECT 1 FROM pragma_table_info('purchase_order_lines') WHERE name = 'sku_notes')`).
-		Scan(&marketFreight, &marketDiscount, &marketFixedFeeCNY, &legacyMarketRate, &legacyAutoRate, &legacyProductFreight, &productLogistics, &legacySKUs, &legacyCategory, &productRevision, &purchaseProductID, &legacyShippingMark, &purchasePacking, &purchaseSKUNotes); err != nil {
+		Scan(&marketFreight, &marketDiscount, &marketFixedFeeCNY, &legacyMarketRate, &legacyAutoRate, &legacyProductFreight,
+			&productLogistics, &legacySKUs, &legacyCategory, &productRevision, &purchaseProductID, &legacyShippingMark,
+			&shippingMarkRevision, &purchasePacking, &purchaseSKUNotes); err != nil {
 		return err
+	}
+	if !shippingMarkRevision {
+		if _, err := tx.Exec(`ALTER TABLE shipping_marks ADD COLUMN revision INTEGER NOT NULL DEFAULT 1`); err != nil {
+			return err
+		}
 	}
 	if legacyShippingMark {
 		if _, err := tx.Exec(`INSERT INTO shipping_marks(name, text)
@@ -800,7 +809,7 @@ func saveImage(ctx context.Context, tx *sql.Tx, productID int64, position int, f
 }
 
 func (data *store) shippingMarks(ctx context.Context) ([]shippingMark, error) {
-	rows, err := data.db.QueryContext(ctx, `SELECT id, name, text FROM shipping_marks ORDER BY id`)
+	rows, err := data.db.QueryContext(ctx, `SELECT id, name, text, revision FROM shipping_marks ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -808,7 +817,7 @@ func (data *store) shippingMarks(ctx context.Context) ([]shippingMark, error) {
 	items := make([]shippingMark, 0)
 	for rows.Next() {
 		var item shippingMark
-		if err := rows.Scan(&item.ID, &item.Name, &item.Text); err != nil {
+		if err := rows.Scan(&item.ID, &item.Name, &item.Text, &item.Revision); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -819,9 +828,12 @@ func (data *store) shippingMarks(ctx context.Context) ([]shippingMark, error) {
 func (data *store) saveShippingMark(ctx context.Context, item *shippingMark) error {
 	var err error
 	if item.ID == 0 {
-		err = data.db.QueryRowContext(ctx, `INSERT INTO shipping_marks(name, text) VALUES (?, ?) RETURNING id`, item.Name, item.Text).Scan(&item.ID)
+		err = data.db.QueryRowContext(ctx, `INSERT INTO shipping_marks(name, text) VALUES (?, ?) RETURNING id, revision`,
+			item.Name, item.Text).Scan(&item.ID, &item.Revision)
 	} else {
-		err = changed(data.db.ExecContext(ctx, `UPDATE shipping_marks SET name=?, text=? WHERE id=?`, item.Name, item.Text, item.ID))
+		err = data.db.QueryRowContext(ctx, `UPDATE shipping_marks SET name=?1, text=?2,
+			revision=revision+(name<>?1 OR text<>?2) WHERE id=?3 RETURNING revision`,
+			item.Name, item.Text, item.ID).Scan(&item.Revision)
 	}
 	var constraint *sqlite.Error
 	if errors.As(err, &constraint) && constraint.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE {

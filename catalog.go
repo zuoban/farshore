@@ -114,9 +114,10 @@ func (item *category) validate() error {
 }
 
 type shippingMark struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
-	Text string `json:"text"`
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Text     string `json:"text"`
+	Revision int64  `json:"revision,omitempty"` // Only live configurations have a revision.
 }
 
 type product struct {

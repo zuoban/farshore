@@ -205,7 +205,7 @@ async function request(path, options = {}, responseType = "json") {
   if (response.status === 204) return null;
   if (response.ok && responseType === "blob") return response.blob();
   const payload = await response.json().catch(() => null);
-  if (!response.ok) throw Object.assign(new Error(payload?.error || `请求失败（${response.status}）`), { status: response.status });
+  if (!response.ok) throw Object.assign(new Error(payload?.error || `请求失败（${response.status}）`), { status: response.status, field: payload?.field });
   return payload;
 }
 
@@ -1077,24 +1077,25 @@ function searchPurchases() {
 function syncPurchaseMarks() {
   shippingMarkState.itemsVersion++;
   if (workspaceTabs.get("purchase-orders")?.panel === "purchase-editor" && !purchaseForm.hidden) {
-    renderPurchaseMarks(shippingMarkState.items.values(), purchaseForm.elements.shippingMarkId.value);
+    const select = purchaseForm.elements.shippingMarkId;
+    renderPurchaseMarks(shippingMarkState.items.values(), select.value, select.selectedOptions[0]?.dataset.revision);
   }
 }
 
-function renderPurchaseMarks(marks, selected) {
+function renderPurchaseMarks(marks, selected, revision) {
   const select = purchaseForm.elements.shippingMarkId;
   const saved = purchaseState.order?.shippingMark;
   select.replaceChildren(new Option("不使用唛头", "0"));
   if (saved) select.add(new Option(`${saved.name}（单据已保存）`, "saved"));
   for (const mark of marks) {
-    if (saved && saved.id === mark.id && saved.name === mark.name && saved.text === mark.text) {
-      if (selected === String(mark.id)) selected = "saved";
-      continue;
-    }
-    select.add(new Option(mark.name, mark.id));
+    if (saved && saved.id === mark.id && saved.name === mark.name && saved.text === mark.text) continue;
+    const option = new Option(mark.name, mark.id);
+    option.dataset.revision = mark.revision;
+    select.add(option);
   }
   select.value = selected;
-  const error = select.value ? "" : "唛头已删除，请重新选择";
+  if (revision && select.selectedOptions[0]?.dataset.revision !== revision) select.value = "";
+  const error = select.value ? "" : "唛头已变更或删除，请重新选择";
   select.setCustomValidity(error);
   if (error) {
     const missing = new Option(error, "");
@@ -1342,10 +1343,15 @@ async function savePurchase(event) {
       quantity, unitPrice10000,
     };
   });
-  const { date, supplier, notes } = purchaseForm.elements;
+  const { date, supplier, notes, shippingMarkId } = purchaseForm.elements;
   const body = { date: date.value, supplier: supplier.value, notes: notes.value, revision: item?.revision || 0, lines };
-  const selectedMark = purchaseForm.elements.shippingMarkId.value;
-  if (selectedMark !== "saved" && (selectedMark !== "0" || item?.shippingMark)) body.shippingMarkId = Number(selectedMark);
+  const mark = shippingMarkId.selectedOptions[0];
+  if (mark.dataset.revision) {
+    body.shippingMarkId = Number(mark.value);
+    body.shippingMarkRevision = Number(mark.dataset.revision);
+  } else if (mark.value === "0" && item?.shippingMark) {
+    body.shippingMarkId = 0;
+  }
   closeCatalogPicker();
   fields.disabled = true;
   const save = byId("save-purchase");
@@ -1366,7 +1372,19 @@ async function savePurchase(event) {
     if (sequence !== purchaseState.editorRequest) return;
     alertMessage(status, error.message, "destructive");
     status.scrollIntoView({ block: "nearest" });
-    if (error.status === 409 && lines.some((line) => !line.number)) await refreshProducts();
+    if (error.status === 409 && error.field === "shippingMarkId") {
+      const version = shippingMarkState.itemsVersion;
+      const current = () => sequence === purchaseState.editorRequest && version === shippingMarkState.itemsVersion;
+      try {
+        const marks = await request(shippingMarksPath);
+        if (current()) renderPurchaseMarks(marks, "");
+      } catch (refreshError) {
+        if (current()) {
+          alertMessage(status, `所选唛头已变更或删除，列表刷新失败，请重试保存。${refreshError.message}`, "destructive");
+          status.scrollIntoView({ block: "nearest" });
+        }
+      }
+    } else if (error.status === 409 && lines.some((line) => !line.number)) await refreshProducts();
   } finally {
     if (sequence === purchaseState.editorRequest) {
       setButtonBusy(save, false);

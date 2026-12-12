@@ -59,10 +59,11 @@ const (
 )
 
 var (
-	errPurchaseConflict    = errors.New("采购单已在其他窗口更新，请打开最新版本后再编辑")
-	errPurchaseSKUConflict = errors.New("商品或 SKU 已变更，请核对规格、装箱数和单价后再保存")
-	errPurchaseLine        = errors.New("请检查采购明细")
-	errPurchaseMark        = errors.New("所选唛头已不存在，请重新选择")
+	errPurchaseConflict     = errors.New("采购单已在其他窗口更新，请打开最新版本后再编辑")
+	errPurchaseSKUConflict  = errors.New("商品或 SKU 已变更，请核对规格、装箱数和单价后再保存")
+	errPurchaseMarkConflict = errors.New("所选唛头已变更或删除，请核对唛头配置后重新选择")
+	errPurchaseLine         = errors.New("请检查采购明细")
+	errPurchaseMark         = errors.New("所选唛头已不存在，请重新选择")
 )
 
 type purchaseOrderSummary struct {
@@ -100,12 +101,13 @@ func (line purchaseLine) subtotalCents() int64 {
 }
 
 type purchaseOrderInput struct {
-	Date           string              `json:"date"`
-	Supplier       string              `json:"supplier"`
-	Notes          string              `json:"notes"`
-	ShippingMarkID *int64              `json:"shippingMarkId,omitempty"` // Omitted: keep snapshot. Zero: remove.
-	Revision       int64               `json:"revision"`
-	Lines          []purchaseLineInput `json:"lines"`
+	Date                 string              `json:"date"`
+	Supplier             string              `json:"supplier"`
+	Notes                string              `json:"notes"`
+	ShippingMarkID       *int64              `json:"shippingMarkId,omitempty"` // Omitted: keep snapshot. Zero: remove.
+	ShippingMarkRevision *int64              `json:"shippingMarkRevision,omitempty"`
+	Revision             int64               `json:"revision"`
+	Lines                []purchaseLineInput `json:"lines"`
 }
 
 type purchaseLineInput struct {
@@ -133,6 +135,9 @@ func (input *purchaseOrderInput) validate(id int64) error {
 	}
 	if (id == 0 && input.Revision != 0) || (id != 0 && input.Revision < 1) {
 		return errors.New("采购单版本无效")
+	}
+	if input.ShippingMarkRevision != nil && (*input.ShippingMarkRevision < 1 || input.ShippingMarkID == nil || *input.ShippingMarkID < 1) {
+		return errors.New("唛头版本号须为正整数，且只能在选择唛头时提供")
 	}
 	if len(input.Lines) == 0 || len(input.Lines) > maxPurchaseLines {
 		return errors.New("每张采购单需要 1–100 条 SKU 明细")
@@ -351,6 +356,8 @@ func (data *store) writePurchaseOrder(ctx *gin.Context) {
 	}
 	savedID, err := data.savePurchaseOrder(ctx.Request.Context(), id, input)
 	switch {
+	case errors.Is(err, errPurchaseMarkConflict):
+		ctx.JSON(http.StatusConflict, gin.H{"error": err.Error(), "field": "shippingMarkId"})
 	case errors.Is(err, errPurchaseConflict), errors.Is(err, errPurchaseSKUConflict):
 		ctx.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 	case errors.Is(err, errPurchaseLine), errors.Is(err, errPurchaseMark):
@@ -460,9 +467,13 @@ func (data *store) savePurchaseOrder(ctx context.Context, id int64, input purcha
 			_, err = tx.ExecContext(ctx, `DELETE FROM purchase_order_marks WHERE order_id=?`, id)
 		} else {
 			err = changed(tx.ExecContext(ctx, `INSERT INTO purchase_order_marks(order_id, mark_id, name, text)
-				SELECT ?, id, name, text FROM shipping_marks WHERE id=?
-				ON CONFLICT(order_id) DO UPDATE SET mark_id=excluded.mark_id, name=excluded.name, text=excluded.text`, id, *selected))
+				SELECT ?, id, name, text FROM shipping_marks WHERE id=? AND revision=COALESCE(?, revision)
+				ON CONFLICT(order_id) DO UPDATE SET mark_id=excluded.mark_id, name=excluded.name, text=excluded.text`,
+				id, *selected, input.ShippingMarkRevision))
 			if errors.Is(err, sql.ErrNoRows) {
+				if input.ShippingMarkRevision != nil {
+					return 0, errPurchaseMarkConflict
+				}
 				return 0, errPurchaseMark
 			}
 		}

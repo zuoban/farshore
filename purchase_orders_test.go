@@ -168,7 +168,8 @@ func TestPurchaseLabelNamesAfterRename(t *testing.T) {
 	}
 }
 
-func TestPurchaseOrderHistory(t *testing.T) {
+func purchaseTestAPI(t *testing.T) (*store, func(method, path string, body any, status int) *httptest.ResponseRecorder) {
+	t.Helper()
 	data, err := openStore(filepath.Join(t.TempDir(), "catalog.sqlite"))
 	if err != nil {
 		t.Fatal(err)
@@ -203,7 +204,84 @@ func TestPurchaseOrderHistory(t *testing.T) {
 	send(http.MethodGet, path+"/1/labels.xlsx", nil, http.StatusUnauthorized)
 	response := send(http.MethodPost, "/api/session", map[string]string{"code": "test-code"}, http.StatusNoContent)
 	cookie = response.Result().Cookies()[0]
+	return data, send
+}
 
+func TestPurchaseOrderShippingMarkRevision(t *testing.T) {
+	data, send := purchaseTestAPI(t)
+	const path = "/api/purchase-orders"
+	const marks = "/api/shipping-marks"
+	item := product{Name: "收纳盒", SKUs: []sku{{Code: "BOX", Name: "白色"}}}
+	if err := data.saveProduct(t.Context(), &item, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	var mark shippingMark
+	writeMark := func(method, url, name, text string, status int) {
+		t.Helper()
+		response := send(method, url, map[string]string{"name": name, "text": text}, status)
+		if err := json.Unmarshal(response.Body.Bytes(), &mark); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeMark(http.MethodPost, marks, "菲律宾", "MANILA", http.StatusCreated)
+	markPath := fmt.Sprintf("%s/%d", marks, mark.ID)
+	input := purchaseOrderInput{Date: "2026-03-01", Supplier: "供应商", ShippingMarkRevision: new(mark.Revision),
+		Lines: []purchaseLineInput{{ProductID: item.ID, SKUCode: "BOX", Quantity: 2, UnitPrice10000: new(int64(10000))}}}
+	send(http.MethodPost, path, input, http.StatusBadRequest)
+	input.ShippingMarkID = new(int64)
+	send(http.MethodPost, path, input, http.StatusBadRequest)
+	input.ShippingMarkID = &mark.ID
+	for _, invalid := range []int64{0, -1} {
+		input.ShippingMarkRevision = &invalid
+		send(http.MethodPost, path, input, http.StatusBadRequest)
+	}
+	input.ShippingMarkRevision = new(mark.Revision)
+	writeMark(http.MethodPut, markPath, mark.Name, "  CEBU\nPH  ", http.StatusOK)
+	conflict := send(http.MethodPost, path, input, http.StatusConflict)
+	if !strings.Contains(conflict.Body.String(), `"field":"shippingMarkId"`) {
+		t.Fatalf("missing mark conflict: %s", conflict.Body)
+	}
+	if list := send(http.MethodGet, path, nil, http.StatusOK); !strings.Contains(list.Body.String(), `"items":[]`) {
+		t.Fatalf("stale mark created an order: %s", list.Body)
+	}
+	input.ShippingMarkRevision = new(mark.Revision)
+	created := send(http.MethodPost, path, input, http.StatusCreated)
+	var result struct{ ID int64 }
+	if err := json.Unmarshal(created.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	orderPath := fmt.Sprintf("%s/%d", path, result.ID)
+	before := send(http.MethodGet, orderPath, nil, http.StatusOK)
+	var order purchaseOrder
+	if err := json.Unmarshal(before.Body.Bytes(), &order); err != nil || order.ShippingMark == nil || order.ShippingMark.Text != mark.Text {
+		t.Fatalf("retry lost the selected mark: %s", before.Body)
+	}
+	input.Revision, input.Supplier = order.Revision, "新供应商"
+	input.Lines[0] = purchaseLineInput{Number: 1, Quantity: 7, UnitPrice10000: new(int64(10000))}
+	writeMark(http.MethodPut, markPath, "宿务", mark.Text, http.StatusOK)
+	send(http.MethodPut, orderPath, input, http.StatusConflict)
+	input.ShippingMarkRevision = new(mark.Revision)
+	send(http.MethodDelete, markPath, nil, http.StatusNoContent)
+	send(http.MethodPut, orderPath, input, http.StatusConflict)
+	input.ShippingMarkRevision = nil
+	send(http.MethodPut, orderPath, input, http.StatusBadRequest)
+	after := send(http.MethodGet, orderPath, nil, http.StatusOK)
+	if !bytes.Equal(before.Body.Bytes(), after.Body.Bytes()) {
+		t.Fatalf("rejected mark change modified the order: %s", after.Body)
+	}
+	input.ShippingMarkID = nil
+	send(http.MethodPut, orderPath, input, http.StatusOK)
+	retry := send(http.MethodGet, orderPath, nil, http.StatusOK)
+	var saved purchaseOrder
+	if err := json.Unmarshal(retry.Body.Bytes(), &saved); err != nil || saved.ShippingMark == nil || *saved.ShippingMark != *order.ShippingMark ||
+		saved.Supplier != input.Supplier || saved.LineCount != 1 || saved.Lines[0].Quantity != 7 {
+		t.Fatalf("retry failed to keep the original mark and apply the edits: %s", retry.Body)
+	}
+}
+
+func TestPurchaseOrderHistory(t *testing.T) {
+	data, send := purchaseTestAPI(t)
+	const path = "/api/purchase-orders"
 	item := product{
 		Name:      "收纳盒",
 		Logistics: logistics{Weight: 0.2, Package: dimensions{15, 10, 5}, Carton: dimensions{60, 40, 50}, UnitsPerCarton: 20},
@@ -247,7 +325,7 @@ func TestPurchaseOrderHistory(t *testing.T) {
 	if !strings.Contains(conflict.Body.String(), "第 2 行") {
 		t.Fatalf("expected the changed SKU to be identified: %s", conflict.Body)
 	}
-	response = send(http.MethodGet, path, nil, http.StatusOK)
+	response := send(http.MethodGet, path, nil, http.StatusOK)
 	if !strings.Contains(response.Body.String(), `"items":[]`) {
 		t.Fatalf("failed save left a purchase order: %s", response.Body)
 	}

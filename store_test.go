@@ -405,7 +405,7 @@ func TestMigrateShippingMark(t *testing.T) {
 				if len(items) != 0 {
 					t.Fatalf("cleared legacy text created marks: %+v", items)
 				}
-			} else if len(items) != 1 || items[0].Name != "原有唛头" || items[0].Text != tc.text {
+			} else if len(items) != 1 || items[0].Name != "原有唛头" || items[0].Text != tc.text || items[0].Revision < 1 {
 				t.Fatalf("legacy shipping mark not preserved: %+v", items)
 			}
 		})
@@ -425,8 +425,25 @@ func TestShippingMarksIndependentEdits(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Existing multi-mark databases predate revisions.
+	if _, err := data.db.Exec(`ALTER TABLE shipping_marks DROP COLUMN revision`); err != nil {
+		t.Fatal(err)
+	}
+	if err := initializeStore(data.db); err != nil {
+		t.Fatal(err)
+	}
+	original := th.Revision
+	if err := data.saveShippingMark(t.Context(), &th); err != nil || th.Revision != original {
+		t.Fatalf("unchanged mark invalidated the selection: %+v, %v", th, err)
+	}
 	th.Name, th.Text = "泰国海运唛头", "  BANGKOK\nC/NO. 3  "
 	if err := data.saveShippingMark(t.Context(), &th); err != nil {
+		t.Fatal(err)
+	}
+	if th.Revision <= original {
+		t.Fatalf("edited mark kept its old revision: %+v", th)
+	}
+	if err := initializeStore(data.db); err != nil {
 		t.Fatal(err)
 	}
 	conflict := shippingMark{ID: th.ID, Name: ph.Name, Text: "不应保存"}
