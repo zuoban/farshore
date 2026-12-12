@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestQuoteRoundsUpAtCurrencyPrecision(t *testing.T) {
 	volume := cartonVolume(dimensions{60, 40, 50})
@@ -40,5 +43,38 @@ func TestQuoteRoundsUpAtCurrencyPrecision(t *testing.T) {
 	profile.ExchangeRate = nil
 	if result := calculateQuote(0.001234, 20, volume, profile); result.Amounts != nil {
 		t.Fatalf("unexpected quote for an unconfigured exchange rate: %+v", result.Amounts)
+	}
+}
+
+func TestQuoteDisplayAndCSVRoundDecimalTies(t *testing.T) {
+	volume := cartonVolume(dimensions{60, 40, 50})
+	profile := market{ExchangeRate: new(4.0), FreightRate: new(0.0), FeePercent: 3.125, Margin: 3.125, DiscountPercent: 20, Decimals: 2}
+	entry := sku{Cost: 3.75}
+	result := calculateQuote(entry.Cost, 20, volume, profile)
+	amounts := result.Amounts
+	if amounts == nil || amounts.Profit != 0.03125 || amounts.ActualMargin != 3.125 {
+		t.Fatalf("unexpected unrounded values: %+v", amounts)
+	}
+	if display := amounts.Display; display.ProfitCNY != "0.13" || display.ActualMargin != "3.13" {
+		t.Fatalf("expected half-up rounding of 0.125 CNY and 3.125%%: %+v", display)
+	}
+	row := quoteCSVRow(product{}, entry, result, time.Time{})
+	if row[12] != "1.25" || row[13] != "1.00" || row[14] != "0.13" || row[15] != "3.13" {
+		t.Fatalf("unexpected CSV prices, profit and margin: %v", row)
+	}
+}
+
+func TestQuoteDisplayConvertsBeforeRounding(t *testing.T) {
+	volume := cartonVolume(dimensions{60, 40, 50})
+	profile := market{ExchangeRate: new(3.0), FreightRate: new(0.0), FeePercent: 7.5, Margin: 7.5, Decimals: 2}
+	amounts := calculateQuote(2.55, 20, volume, profile).Amounts
+	if amounts == nil || amounts.Display.PlatformFeeCNY != "0.23" || amounts.Display.ProfitCNY != "0.23" {
+		t.Fatalf("expected 0.075 × 3 to round to 0.23 CNY: %+v", amounts)
+	}
+
+	profile = market{ExchangeRate: new(1.0), FreightRate: new(0.0), FixedFee: 1e16, Decimals: 3}
+	amounts = calculateQuote(0.005, 20, volume, profile).Amounts
+	if amounts == nil || amounts.Display.Price != "10000000000000000.005" || amounts.Display.TotalCNY != "10000000000000000.01" {
+		t.Fatalf("lost fractional digits at the fixed cost limit: %+v", amounts)
 	}
 }

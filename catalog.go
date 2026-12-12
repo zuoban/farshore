@@ -210,6 +210,19 @@ type quoteAmounts struct {
 	PlatformFee     float64 `json:"platformFee"`
 	Profit          float64 `json:"profit"`
 	ActualMargin    float64 `json:"actualMargin"`
+
+	Display quoteDisplay `json:"display"`
+}
+
+// Keep the decimal strings shared by the pricing table and CSV separate from the numeric API values.
+type quoteDisplay struct {
+	Price           string `json:"price"`
+	DiscountedPrice string `json:"discountedPrice"`
+	FreightCNY      string `json:"freightCny"`
+	TotalCNY        string `json:"totalCny"`
+	PlatformFeeCNY  string `json:"platformFeeCny"`
+	ProfitCNY       string `json:"profitCny"`
+	ActualMargin    string `json:"actualMargin"`
 }
 
 func cartonVolume(carton dimensions) *big.Rat {
@@ -232,7 +245,8 @@ func calculateQuote(cost float64, unitsPerCarton int, volume *big.Rat, profile m
 	freight := unitFreightCNY(unitsPerCarton, volume, *profile.FreightRate)
 	landed := new(big.Rat).Add(decimal(cost), freight)
 	landed.Add(landed, decimal(profile.FixedFee))
-	total := new(big.Rat).Quo(landed, decimal(*profile.ExchangeRate))
+	rate := decimal(*profile.ExchangeRate)
+	total := new(big.Rat).Quo(landed, rate)
 	hundred := big.NewRat(100, 1)
 	availablePercent := new(big.Rat).Sub(hundred, profile.feeAndMarginPercent())
 	unrounded := new(big.Rat).Mul(total, hundred)
@@ -258,10 +272,20 @@ func calculateQuote(cost float64, unitsPerCarton int, volume *big.Rat, profile m
 		margin.Quo(profit, discountedPrice)
 		margin.Mul(margin, hundred)
 	}
+	var cny big.Rat
 	result.Amounts = &quoteAmounts{
 		FreightCNY: floatValue(freight), TotalLocal: floatValue(total), Price: floatValue(price),
 		DiscountedPrice: floatValue(discountedPrice),
 		PlatformFee:     floatValue(fee), Profit: floatValue(profit), ActualMargin: floatValue(margin),
+		Display: quoteDisplay{
+			Price:           price.FloatString(profile.Decimals),
+			DiscountedPrice: discountedPrice.FloatString(profile.Decimals),
+			FreightCNY:      freight.FloatString(8),
+			TotalCNY:        landed.FloatString(2),
+			PlatformFeeCNY:  cny.Mul(fee, rate).FloatString(2),
+			ProfitCNY:       cny.Mul(profit, rate).FloatString(2),
+			ActualMargin:    margin.FloatString(2),
+		},
 	}
 	return result
 }

@@ -51,17 +51,18 @@ function QuoteRow({ quote }) {
       </ListRow>
     );
   }
+  const { display } = amounts;
   const marketMoney = moneyFormats[market.decimals];
-  const localToCny = (value) => `${moneyFormats[2].format(value * exchangeRate)} CNY`;
+  const cny = (value) => `${moneyFormats[2].format(value)} CNY`;
   return (
     <ListRow columns={columns} heading={heading} cells={[
-      <strong className="price-value">{marketMoney.format(amounts.price)} <small>{currency}</small></strong>,
-      `${marketMoney.format(amounts.discountedPrice)} ${currency}`,
-      `${numbers.format(amounts.freightCny)} CNY`,
-      localToCny(amounts.totalLocal),
-      localToCny(amounts.platformFee),
-      localToCny(amounts.profit),
-      `${moneyFormats[2].format(amounts.actualMargin)}%`,
+      <strong className="price-value">{marketMoney.format(display.price)} <small>{currency}</small></strong>,
+      `${marketMoney.format(display.discountedPrice)} ${currency}`,
+      `${numbers.format(display.freightCny)} CNY`,
+      cny(display.totalCny),
+      cny(display.platformFeeCny),
+      cny(display.profitCny),
+      `${moneyFormats[2].format(display.actualMargin)}%`,
     ]} />
   );
 }

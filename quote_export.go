@@ -68,10 +68,8 @@ func quoteCSVRow(item product, entry sku, result quote, now time.Time) []string 
 	}
 	status := "可报价"
 	if amounts := result.Amounts; amounts != nil {
-		price = strconv.FormatFloat(amounts.Price, 'f', profile.Decimals, 64)
-		discounted = strconv.FormatFloat(amounts.DiscountedPrice, 'f', profile.Decimals, 64)
-		profit = strconv.FormatFloat(amounts.Profit*(*profile.ExchangeRate), 'f', 2, 64)
-		margin = strconv.FormatFloat(amounts.ActualMargin, 'f', 2, 64)
+		price, discounted = amounts.Display.Price, amounts.Display.DiscountedPrice
+		profit, margin = amounts.Display.ProfitCNY, amounts.Display.ActualMargin
 	} else {
 		var issues []string
 		if profile.ExchangeRate == nil {
