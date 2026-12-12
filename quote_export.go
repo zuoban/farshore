@@ -47,6 +47,7 @@ func (data *store) exportProductQuotes(ctx *gin.Context) {
 		"最近成功同步（UTC）", "汇率已过期", "报价时间（UTC）", "采购成本（CNY）",
 		"建议标价（市场币种）", "折后售价（市场币种）", "预计利润（CNY）", "折后利润率（%）", "报价状态",
 		"商品编号", "SKU 序号", "商品版本号",
+		"单件海运费（CNY）", "单件成本（CNY）", "平台费用（CNY）",
 	}); err != nil {
 		return
 	}
@@ -70,7 +71,7 @@ func (data *store) exportProductQuotes(ctx *gin.Context) {
 func quoteCSVRow(item *product, skuIndex int, result quote, now time.Time) []string {
 	entry := &item.SKUs[skuIndex]
 	profile, rate := result.Market, result.RateInfo
-	var exchange, syncedAt, price, discounted, profit, margin string
+	var exchange, syncedAt string
 	if profile.ExchangeRate != nil {
 		exchange = strconv.FormatFloat(*profile.ExchangeRate, 'f', -1, 64)
 	}
@@ -78,9 +79,9 @@ func quoteCSVRow(item *product, skuIndex int, result quote, now time.Time) []str
 		syncedAt = time.UnixMilli(rate.SyncedAt).UTC().Format(time.RFC3339)
 	}
 	status := "可报价"
-	if amounts := result.Amounts; amounts != nil {
-		price, discounted = amounts.Display.Price, amounts.Display.DiscountedPrice
-		profit, margin = amounts.Display.ProfitCNY, amounts.Display.ActualMargin
+	var display quoteDisplay
+	if result.Amounts != nil {
+		display = result.Amounts.Display
 	} else {
 		var issues []string
 		if result.PackingPending {
@@ -100,8 +101,10 @@ func quoteCSVRow(item *product, skuIndex int, result quote, now time.Time) []str
 	return []string{
 		csvText(item.Name), csvText(entry.Code), csvText(entry.Name), csvText(profile.Name), csvText(profile.Platform),
 		profile.Currency, exchange, rate.Source, syncedAt, strconv.FormatBool(rate.Stale), now.Format(time.RFC3339),
-		strconv.FormatFloat(entry.Cost, 'f', -1, 64), price, discounted, profit, margin, status,
+		strconv.FormatFloat(entry.Cost, 'f', -1, 64), display.Price, display.DiscountedPrice,
+		display.ProfitCNY, display.ActualMargin, status,
 		strconv.FormatInt(item.ID, 10), strconv.Itoa(skuIndex + 1), strconv.FormatInt(item.Revision, 10),
+		display.FreightCNY, display.TotalCNY, display.PlatformFeeCNY,
 	}
 }
 

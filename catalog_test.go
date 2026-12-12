@@ -62,6 +62,9 @@ func TestQuoteDisplayAndCSVRoundDecimalTies(t *testing.T) {
 	if row[12] != "1.25" || row[13] != "1.00" || row[14] != "0.13" || row[15] != "3.13" {
 		t.Fatalf("unexpected CSV prices, profit and margin: %v", row)
 	}
+	if row[20] != "0.00000000" || row[21] != "3.75" || row[22] != "0.13" {
+		t.Fatalf("expected zero freight and a platform fee rounded from 0.125 CNY: %v", row)
+	}
 }
 
 func TestQuoteDisplayConvertsBeforeRounding(t *testing.T) {

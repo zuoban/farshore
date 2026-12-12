@@ -367,18 +367,23 @@ func TestProductQuotesLegacyDuplicateCodes(t *testing.T) {
 	if err != nil || len(rows) != 4 || len(rows[0]) < 20 || strings.Join(rows[0][17:20], ",") != "商品编号,SKU 序号,商品版本号" {
 		t.Fatalf("missing SKU identification columns: %v, %v", rows, err)
 	}
+	if len(rows[0]) < 23 || strings.Join(rows[0][20:23], ",") != "单件海运费（CNY）,单件成本（CNY）,平台费用（CNY）" {
+		t.Fatalf("missing quote cost columns: %v", rows[0])
+	}
 	for i, row := range rows[1:] {
 		if row[17] != productID || row[18] != strconv.Itoa(i+1) || row[19] != currentRevision {
 			t.Fatalf("wrong product or SKU for row %d: %v", i+1, row)
 		}
 		if i == 1 {
-			if row[1] != "B" || row[12] != "" || row[16] != "待配置装箱数" {
+			if row[1] != "B" || row[12] != "" || row[16] != "待配置装箱数" || strings.Join(row[20:23], "") != "" {
 				t.Fatalf("missing unpriced SKU: %v", row)
 			}
 			continue
 		}
 		matched := get("&skuNumber="+row[18]+"&revision="+row[19], http.StatusOK)
-		if row[1] != "A+1" || row[12] != matched.Quotes[0].Amounts.Display.Price {
+		display := matched.Quotes[0].Amounts.Display
+		if row[1] != "A+1" || row[12] != display.Price || row[20] != display.FreightCNY ||
+			row[21] != display.TotalCNY || row[22] != display.PlatformFeeCNY {
 			t.Fatalf("CSV row does not match the selected duplicate: %v, %+v", row, matched)
 		}
 	}
@@ -811,8 +816,8 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 		t.Fatalf("expected an expired rate in the MCP quote: %+v, %v", quote, err)
 	}
 	var displayed skuQuotes
-	if err := json.Unmarshal(prices.Body.Bytes(), &displayed); err != nil || displayed.Revision != item.Revision {
-		t.Fatalf("expected the quoted product revision %d: %s (%v)", item.Revision, prices.Body, err)
+	if err := json.Unmarshal(prices.Body.Bytes(), &displayed); err != nil || displayed.Revision != item.Revision || len(displayed.Quotes) != 2 {
+		t.Fatalf("expected two market quotes for revision %d: %s (%v)", item.Revision, prices.Body, err)
 	}
 	csvPath := productPath + "/quotes.csv"
 	version := strconv.FormatInt(displayed.Revision, 10)
@@ -823,10 +828,21 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 		t.Helper()
 		exported := send("GET", path, "", nil, cookie, 200)
 		records, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(exported.Body.String(), "\ufeff"))).ReadAll()
-		if err != nil || len(records) != 5 || len(records[0]) < 20 || records[1][1] != "BOX+1" || records[3][1] != "BOX-2" ||
+		if err != nil || len(records) != 5 || len(records[0]) < 23 || records[1][1] != "BOX+1" || records[3][1] != "BOX-2" ||
 			records[1][7] != "coinbase" || records[1][9] != "true" || records[1][12] == "" || records[3][11] != secondCost ||
 			!strings.Contains(exported.Header().Get("Content-Disposition"), "attachment") {
 			t.Fatalf("expected quotes for both SKUs and both markets: %s, %v", exported.Body, err)
+		}
+		for i, quoted := range displayed.Quotes {
+			if quoted.Amounts == nil {
+				t.Fatalf("expected a price for %s", quoted.Market.Platform)
+			}
+			row := records[i+1]
+			display := quoted.Amounts.Display
+			if row[4] != quoted.Market.Platform || row[20] != display.FreightCNY ||
+				row[21] != display.TotalCNY || row[22] != display.PlatformFeeCNY {
+				t.Fatalf("CSV costs for %s differ from the displayed quote: %v, %+v", quoted.Market.Platform, row, display)
+			}
 		}
 		exportedRevision := strconv.FormatInt(item.Revision, 10)
 		for i, number := range []string{"1", "1", "2", "2"} {
