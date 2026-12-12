@@ -164,8 +164,8 @@ func (order *purchaseLabelSnapshot) workbook(ctx context.Context) (*bytes.Buffer
 		if err := writePurchaseLabelRow(book, row, line, photo.upload, carton); err != nil {
 			return nil, err
 		}
-		if line.groupSize > 1 {
-			if err := book.MergeCell(purchaseLabelSheet, "A"+strconv.Itoa(row-line.groupSize+1), "A"+strconv.Itoa(row)); err != nil {
+		if line.nameSpan > 1 {
+			if err := book.MergeCell(purchaseLabelSheet, "A"+strconv.Itoa(row-line.nameSpan+1), "A"+strconv.Itoa(row)); err != nil {
 				return nil, err
 			}
 		}

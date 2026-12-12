@@ -91,7 +91,7 @@ type purchaseLine struct {
 	UnitsPerCarton int64  `json:"unitsPerCarton"`
 	CartonCount    int64  `json:"cartonCount,omitempty"`
 	UnitPrice10000 int64  `json:"unitPrice10000"`
-	groupSize      int // Set on the final line of each product group.
+	nameSpan       int    // Number of rows sharing a name cell, set on the last row.
 }
 
 func (line purchaseLine) subtotalCents() int64 {
@@ -316,7 +316,14 @@ func groupPurchaseLines(lines []purchaseLine) []purchaseLine {
 	}
 	grouped := lines[:0]
 	for _, group := range groups {
-		group[len(group)-1].groupSize = len(group)
+		// Lines added before and after a rename belong together but need separate name cells.
+		start := 0
+		for i := range group {
+			if i+1 == len(group) || group[i].ProductName != group[i+1].ProductName {
+				group[i].nameSpan = i + 1 - start
+				start = i + 1
+			}
+		}
 		grouped = append(grouped, group...)
 	}
 	return grouped

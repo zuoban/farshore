@@ -120,6 +120,54 @@ func TestPurchaseOrderGroupsProductsInDetailsAndExcel(t *testing.T) {
 	checkOrder("A-S,A-L,"+longCode, "1,3,2")
 }
 
+func TestPurchaseLabelNamesAfterRename(t *testing.T) {
+	ctx := t.Context()
+	data, err := openStore(filepath.Join(t.TempDir(), "orders.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { data.db.Close() })
+	id, item, _ := savePurchaseWithPhotos(t, data, "A", "B", "E")
+	oldName := item.Name
+	item.Name = "折叠收纳盒"
+	item.SKUs = append(item.SKUs, sku{Code: "C", Name: "中号"}, sku{Code: "D", Name: "大号"})
+	if err := data.saveProduct(ctx, &item, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Insert two new SKUs between retained snapshots of the same product.
+	price := new(int64(10000))
+	input := purchaseOrderInput{Date: "2026-03-01", Supplier: "供应商", Revision: 1, Lines: []purchaseLineInput{
+		{Number: 1, Quantity: 1, UnitPrice10000: price},
+		{Number: 2, Quantity: 1, UnitPrice10000: price},
+		{ProductID: item.ID, SKUCode: "C", Quantity: 1, UnitPrice10000: price},
+		{ProductID: item.ID, SKUCode: "D", Quantity: 1, UnitPrice10000: price},
+		{Number: 3, Quantity: 1, UnitPrice10000: price},
+	}}
+	if _, err := data.savePurchaseOrder(ctx, id, input); err != nil {
+		t.Fatal(err)
+	}
+	book := cartonWorkbook(t, data, id)
+	checkPackingCells(t, book, map[string]string{
+		"A2": oldName, "A4": item.Name, "A6": oldName,
+		"E2": "A", "E3": "B", "E4": "C", "E5": "D", "E6": "E",
+	})
+	merged, err := book.GetMergeCells(purchaseLabelSheet, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"A2": "A3", "A4": "A5"}
+	for _, cells := range merged {
+		start, end := cells.GetStartAxis(), cells.GetEndAxis()
+		if want[start] != end {
+			t.Fatalf("unexpected merged range %s:%s", start, end)
+		}
+		delete(want, start)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing merged ranges: %v", want)
+	}
+}
+
 func TestPurchaseOrderHistory(t *testing.T) {
 	data, err := openStore(filepath.Join(t.TempDir(), "catalog.sqlite"))
 	if err != nil {
