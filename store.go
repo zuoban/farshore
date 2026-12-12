@@ -470,6 +470,7 @@ func (data *store) productList(ctx context.Context) ([]productListItem, error) {
 }
 
 type skuQuotes struct {
+	Revision       int64   `json:"revision"`
 	CartonCBM      float64 `json:"cartonCbm"`
 	UnitsPerCarton int     `json:"unitsPerCarton"`
 	PurchaseCost   float64 `json:"purchaseCost"`
@@ -483,12 +484,9 @@ type quoteSelection struct {
 }
 
 func (data *store) quotesForSKU(ctx context.Context, id int64, selection quoteSelection) (skuQuotes, error) {
-	item, profiles, err := data.quoteInputs(ctx, id)
+	item, profiles, err := data.quoteInputs(ctx, id, selection.revision)
 	if err != nil {
 		return skuQuotes{}, err
-	}
-	if selection.revision != 0 && selection.revision != item.Revision {
-		return skuQuotes{}, errProductConflict
 	}
 	for i, entry := range item.SKUs {
 		if entry.Code == selection.code && (selection.number == 0 || selection.number == i+1) {
@@ -498,7 +496,7 @@ func (data *store) quotesForSKU(ctx context.Context, id int64, selection quoteSe
 	return skuQuotes{}, sql.ErrNoRows
 }
 
-func (data *store) quoteInputs(ctx context.Context, id int64) (product, []market, error) {
+func (data *store) quoteInputs(ctx context.Context, id, revision int64) (product, []market, error) {
 	tx, err := data.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return product{}, nil, err
@@ -510,6 +508,9 @@ func (data *store) quoteInputs(ctx context.Context, id int64) (product, []market
 	}
 	if len(items) == 0 {
 		return product{}, nil, sql.ErrNoRows
+	}
+	if revision != 0 && revision != items[0].Revision {
+		return product{}, nil, errProductConflict
 	}
 	profiles, err := readMarkets(ctx, tx, 0)
 	if err != nil {
@@ -527,7 +528,13 @@ func (data *store) quoteSKU(item product, entry sku, profiles []market, now time
 		result.RateInfo = profile.rate.quoteInfo(profile.ExchangeRate, now, data.quoteRateMaxAge)
 		quotes = append(quotes, result)
 	}
-	return skuQuotes{floatValue(volume), logistics.UnitsPerCarton, entry.Cost, quotes}
+	return skuQuotes{
+		Revision:       item.Revision,
+		CartonCBM:      floatValue(volume),
+		UnitsPerCarton: logistics.UnitsPerCarton,
+		PurchaseCost:   entry.Cost,
+		Quotes:         quotes,
+	}
 }
 
 func readProducts(ctx context.Context, tx *sql.Tx, id int64) ([]product, error) {

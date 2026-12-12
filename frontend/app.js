@@ -103,7 +103,10 @@ const lineCatalogFields = "[data-catalog-field] > select";
 const editorLineRoots = new WeakMap();
 mountCatalogPicker(quoteProduct, productPickerOptions);
 mountCatalogPicker(quoteSKU, skuPickerOptions);
-const setQuoteExport = bindReportExport("quote-export", "quote-export-status");
+const setQuoteExport = bindReportExport("quote-export", "quote-export-status", () => {
+  toast.error("商品已更新，本次未导出。请核对最新报价后再导出。");
+  refreshProducts();
+});
 const profitForm = byId("order-profit-form");
 bindCatalogValidation(profitForm);
 const profitLines = byId("profit-lines");
@@ -215,7 +218,7 @@ function downloadBlob(blob, filename) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function bindReportExport(buttonId, statusId) {
+function bindReportExport(buttonId, statusId, onConflict) {
   const button = byId(buttonId);
   const status = byId(statusId);
   let report;
@@ -236,6 +239,7 @@ function bindReportExport(buttonId, statusId) {
       if (!signal.aborted && !workspace.hidden) {
         const reason = error.status ? error.message : "请检查网络连接后重试";
         alertMessage(status, `导出失败，${reason}`, "destructive");
+        if (error.status === 409) onConflict?.();
       }
     } finally {
       if (!signal.aborted) setBusy(false);
@@ -742,9 +746,13 @@ async function refreshRates() {
   }
 }
 
+function offerQuoteExport(id, revision) {
+  setQuoteExport(`/products/${id}/quotes.csv?revision=${revision}`, `farshore-quotes-${id}.csv`);
+}
+
 function renderPricing() {
   const item = state.products.find((product) => product.id === state.selectedProduct) || state.products[0];
-  if (item?.skus.length) setQuoteExport(`/products/${item.id}/quotes.csv`, `farshore-quotes-${item.id}.csv`);
+  if (item?.skus.length) offerQuoteExport(item.id, item.revision);
   else setQuoteExport();
   byId("pricing-empty").hidden = Boolean(item);
   byId("pricing-content").hidden = !item;
@@ -784,13 +792,15 @@ async function loadQuotes(id, query, refresh = false) {
   }
   results.setAttribute("aria-busy", "true");
   try {
-    const { cartonCbm, unitsPerCarton, purchaseCost, quotes } = await request(`/products/${id}/quotes?${query}`);
+    const { revision, cartonCbm, unitsPerCarton, purchaseCost, quotes } = await request(`/products/${id}/quotes?${query}`);
     if (sequence !== state.quoteRequest) return;
     byId("quote-cbm").textContent = numbers.format(cartonCbm);
     byId("quote-units").textContent = unitsPerCarton > 0 ? numbers.format(unitsPerCarton) : "—";
     byId("quote-purchase").textContent = numbers.format(purchaseCost);
     flushSync(() => quoteTableRoot.render(quotes.length ? createElement(QuoteTable, { quotes, productId: id }) : null));
-    byId("quote-export").hidden = !quotes.length;
+    // A background quote can be newer than the catalog used to fill the picker.
+    if (quotes.length) offerQuoteExport(id, revision);
+    else setQuoteExport();
     byId("no-profiles").hidden = Boolean(quotes.length);
     byId("quote-table").hidden = !quotes.length;
     results.hidden = false;

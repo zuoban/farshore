@@ -536,14 +536,30 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	if err != nil || len(quote.Quotes) != 2 || quote.Quotes[0].RateInfo.Source != "coinbase" || !quote.Quotes[0].RateInfo.Stale {
 		t.Fatalf("expected an expired rate in the MCP quote: %+v, %v", quote, err)
 	}
-	exported := send("GET", productPath+"/quotes.csv", "", nil, cookie, 200)
-	records, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(exported.Body.String(), "\ufeff"))).ReadAll()
-	if err != nil || len(records) != 5 || records[1][1] != "BOX+1" || records[3][1] != "BOX-2" ||
-		records[1][7] != "coinbase" || records[1][9] != "true" || records[1][12] == "" ||
-		!strings.Contains(exported.Header().Get("Content-Disposition"), "attachment") {
-		t.Fatalf("expected quotes for both SKUs and both markets: %s, %v", exported.Body, err)
+	var displayed skuQuotes
+	if err := json.Unmarshal(prices.Body.Bytes(), &displayed); err != nil || displayed.Revision != item.Revision {
+		t.Fatalf("expected the quoted product revision %d: %s (%v)", item.Revision, prices.Body, err)
 	}
+	csvPath := productPath + "/quotes.csv"
+	version := strconv.FormatInt(displayed.Revision, 10)
+	for _, invalid := range []string{"", "0", "-1", "1.5", "9223372036854775808", version + "&revision=" + version} {
+		send("GET", csvPath+"?revision="+invalid, "", nil, cookie, http.StatusBadRequest)
+	}
+	checkExport := func(path, secondCost string) {
+		t.Helper()
+		exported := send("GET", path, "", nil, cookie, 200)
+		records, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(exported.Body.String(), "\ufeff"))).ReadAll()
+		if err != nil || len(records) != 5 || records[1][1] != "BOX+1" || records[3][1] != "BOX-2" ||
+			records[1][7] != "coinbase" || records[1][9] != "true" || records[1][12] == "" || records[3][11] != secondCost ||
+			!strings.Contains(exported.Header().Get("Content-Disposition"), "attachment") {
+			t.Fatalf("expected quotes for both SKUs and both markets: %s, %v", exported.Body, err)
+		}
+	}
+	versionedPath := csvPath + "?revision=" + version
+	checkExport(versionedPath, "25")
 
+	// Changing an unselected SKU must invalidate the whole product export.
+	item.SKUs[1].Cost = 33.25
 	item.SKUs[0].ImageID = 0
 	item.Images = nil
 	saved = save("PUT", productPath, item, 200, "images", "sku-image-1")
@@ -553,6 +569,11 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	if len(item.Images) != 1 {
 		t.Fatalf("expected one replacement cover: %v", item.Images)
 	}
+	conflict := send("GET", versionedPath, "", nil, cookie, http.StatusConflict)
+	if conflict.Header().Get("Content-Disposition") != "" || !strings.Contains(conflict.Body.String(), "商品已更新") {
+		t.Fatalf("expected a revision conflict without an attachment: %v %s", conflict.Header(), conflict.Body)
+	}
+	checkExport(csvPath, "33.25")
 	replacementCoverPath := "/api/images/" + strconv.FormatInt(item.Images[0], 10)
 	secondSKUImagePath := "/api/images/" + strconv.FormatInt(item.SKUs[1].ImageID, 10)
 	send("GET", imagePath, "", nil, cookie, 404)
