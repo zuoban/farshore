@@ -320,9 +320,17 @@ func (data *store) restoreProductArchive(ctx context.Context, src io.ReaderAt, s
 		written = make(map[int64]bool, index.ProductCount)
 	}
 	for n := 1; n <= index.ProductCount; n++ {
-		var record archivedProduct
-		if err := files.readJSON(archiveProductName(n), &record); err != nil {
+		var input struct {
+			archivedProduct
+			SKUs []skuInput `json:"skus"`
+		}
+		if err := files.readJSON(archiveProductName(n), &input); err != nil {
 			return nil, err
+		}
+		record := input.archivedProduct
+		record.SKUs, err = parseSKUs(input.SKUs)
+		if err != nil {
+			return nil, fmt.Errorf("%w：第 %d 个商品：%v", errInvalidArchive, n, err)
 		}
 		item := product{Name: record.Name, Category: record.Category, Description: record.Description, Logistics: record.Logistics, SKUs: record.SKUs}
 		if record.CoverID != 0 {

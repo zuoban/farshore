@@ -77,6 +77,29 @@ type sku struct {
 	Overrides logisticsOverrides `json:"overrides"`
 }
 
+// A zero cost is valid, but a missing or null cost must not erase a saved price.
+type skuInput struct {
+	sku
+	Cost *float64 `json:"cost"`
+}
+
+var errSKUCount = errors.New("每个商品需要 1–100 个 SKU")
+
+func parseSKUs(rows []skuInput) ([]sku, error) {
+	if len(rows) == 0 || len(rows) > maxSKUs {
+		return nil, errSKUCount
+	}
+	entries := make([]sku, len(rows))
+	for i := range rows {
+		if rows[i].Cost == nil {
+			return nil, fmt.Errorf("请填写第 %d 个 SKU 的单件采购成本", i+1)
+		}
+		entries[i] = rows[i].sku
+		entries[i].Cost = *rows[i].Cost
+	}
+	return entries, nil
+}
+
 type category struct {
 	ID   int64  `json:"id"`
 	Name string `json:"name"`
@@ -123,7 +146,7 @@ func (item *product) validate() error {
 		return errors.New("请检查 SPU 的默认重量、尺寸和装箱数")
 	}
 	if len(item.SKUs) == 0 || len(item.SKUs) > maxSKUs {
-		return errors.New("每个商品需要 1–100 个 SKU")
+		return errSKUCount
 	}
 	codes := make(map[string]bool, len(item.SKUs))
 	for index := range item.SKUs {

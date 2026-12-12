@@ -67,6 +67,7 @@ func TestProductArchiveTransfer(t *testing.T) {
 	}
 	selected := makeItem("收纳盒", shared)
 	other := makeItem("旅行袋", newGroup)
+	other.SKUs[0].Cost = 0
 	skipped := makeItem("不要导出", 0)
 	existing := makeItem("收纳盒", local)
 	existing.Description = "不可被覆盖"
@@ -125,7 +126,7 @@ func TestProductArchiveTransfer(t *testing.T) {
 	if exported.Header().Get("Content-Type") != "application/zip" || !strings.Contains(exported.Header().Get("Content-Disposition"), "attachment") {
 		t.Fatal("expected a downloadable ZIP")
 	}
-	importZIP := func(data []byte, policy string, status int) archiveImportResult {
+	importZIP := func(data []byte, policy string, status int, wantError ...string) archiveImportResult {
 		t.Helper()
 		var body bytes.Buffer
 		form := multipart.NewWriter(&body)
@@ -145,6 +146,11 @@ func TestProductArchiveTransfer(t *testing.T) {
 			t.Fatal(err)
 		}
 		res := post(importer, "import", form.FormDataContentType(), &body, status)
+		for _, detail := range wantError {
+			if !strings.Contains(res.Body.String(), detail) {
+				t.Fatalf("import with %q: expected %q in error: %s", policy, detail, res.Body)
+			}
+		}
 		var counts archiveImportResult
 		if status < 300 {
 			if err := json.Unmarshal(res.Body.Bytes(), &counts); err != nil {
@@ -154,8 +160,8 @@ func TestProductArchiveTransfer(t *testing.T) {
 		return counts
 	}
 
-	// Damage the second product's cover. A late error must undo earlier
-	// writes, including when that cover belongs to a skipped product.
+	// Damage the second product. A late error must undo earlier writes,
+	// including when the damaged product would have been skipped.
 	raw := exported.Body.Bytes()
 	z, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
@@ -165,25 +171,41 @@ func TestProductArchiveTransfer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var damaged archivedProduct
+	var damaged struct {
+		archivedProduct
+		SKUs []map[string]any `json:"skus"`
+	}
 	err = json.NewDecoder(meta).Decode(&damaged)
 	meta.Close()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var broken bytes.Buffer
-	w := zip.NewWriter(&broken)
-	for _, f := range z.File {
-		if f.Name != archiveImageName(damaged.CoverID) {
-			if err := w.Copy(f); err != nil {
-				t.Fatal(err)
+	rewrite := func(name string, replacement any) []byte {
+		t.Helper()
+		var buf bytes.Buffer
+		w := zip.NewWriter(&buf)
+		for _, f := range z.File {
+			if f.Name != name {
+				if err := w.Copy(f); err != nil {
+					t.Fatal(err)
+				}
+			} else if replacement != nil {
+				part, err := w.Create(name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := json.NewEncoder(part).Encode(replacement); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
 	}
-	if err := w.Close(); err != nil {
-		t.Fatal(err)
-	}
-	importZIP(broken.Bytes(), "", http.StatusBadRequest)
+	missingCover := rewrite(archiveImageName(damaged.CoverID), nil)
+	importZIP(missingCover, "", http.StatusBadRequest)
 	var products, categories, images int
 	if err := destination.db.QueryRow(`SELECT (SELECT count(*) FROM products), (SELECT count(*) FROM categories), (SELECT count(*) FROM images)`).
 		Scan(&products, &categories, &images); err != nil || products != 1 || categories != 2 || images != 0 {
@@ -265,10 +287,10 @@ func TestProductArchiveTransfer(t *testing.T) {
 		}
 		return items[0]
 	}
-	unchanged := func(data []byte, policy string, status int) archiveImportResult {
+	unchanged := func(data []byte, policy string, status int, wantError ...string) archiveImportResult {
 		t.Helper()
 		before := catalog()
-		counts := importZIP(data, policy, status)
+		counts := importZIP(data, policy, status, wantError...)
 		if !reflect.DeepEqual(before, catalog()) {
 			t.Fatalf("import with %q unexpectedly changed the catalog", policy)
 		}
@@ -278,8 +300,16 @@ func TestProductArchiveTransfer(t *testing.T) {
 		t.Fatalf("default must skip existing products: %+v", got)
 	}
 	unchanged(raw, "unknown", http.StatusBadRequest)
-	unchanged(broken.Bytes(), "skip", http.StatusBadRequest)
-	unchanged(broken.Bytes(), "overwrite", http.StatusBadRequest)
+	delete(damaged.SKUs[1], "cost")
+	missingCost := rewrite(archiveProductName(2), damaged)
+	damaged.SKUs[1]["cost"] = nil
+	nullCost := rewrite(archiveProductName(2), damaged)
+	for _, policy := range []string{"skip", "overwrite"} {
+		unchanged(missingCover, policy, http.StatusBadRequest)
+		for _, invalid := range [][]byte{missingCost, nullCost} {
+			unchanged(invalid, policy, http.StatusBadRequest, "第 2 个商品", "第 2 个 SKU", "采购成本")
+		}
+	}
 
 	// Each policy applies only to matches; a new record in the same package
 	// must still be inserted.

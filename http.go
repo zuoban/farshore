@@ -179,7 +179,8 @@ func (data *store) writeProduct(ctx *gin.Context) {
 	payload := ctx.Request.FormValue("product")
 	var input struct {
 		product
-		CategoryID *int64 `json:"categoryId"`
+		CategoryID *int64     `json:"categoryId"`
+		SKUs       []skuInput `json:"skus"`
 	}
 	if len(payload) > maxProductJSONSize || decodeJSON(strings.NewReader(payload), &input) != nil {
 		badRequest(ctx, errors.New("无法读取商品信息"))
@@ -193,6 +194,12 @@ func (data *store) writeProduct(ctx *gin.Context) {
 	item.ID = id
 	if id != 0 && item.Revision < 1 {
 		ctx.JSON(http.StatusPreconditionRequired, gin.H{"error": "请先读取最新商品，保存时须提供其版本号"})
+		return
+	}
+	var err error
+	item.SKUs, err = parseSKUs(input.SKUs)
+	if err != nil {
+		badRequest(ctx, err)
 		return
 	}
 	if item.Images == nil {

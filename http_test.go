@@ -276,7 +276,7 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	save := func(method, path string, item product, status int, imageFields ...string) *httptest.ResponseRecorder {
+	save := func(method, path string, item any, status int, imageFields ...string) *httptest.ResponseRecorder {
 		t.Helper()
 		var buffer bytes.Buffer
 		form := multipart.NewWriter(&buffer)
@@ -332,6 +332,12 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 			{Code: "BOX-2", Name: "蓝色", Cost: 25, Overrides: logisticsOverrides{Carton: &dimensions{120, 40, 50}}},
 		},
 	}
+	secondSKU := map[string]any{"code": "BOX-2", "name": "蓝色"}
+	partial := struct {
+		product
+		SKUs []any `json:"skus"`
+	}{item, []any{item.SKUs[0], secondSKU}}
+	save("POST", "/api/products", partial, 400)
 	unknownCategory := item
 	unknownCategory.CategoryID = group.ID + 1
 	save("POST", "/api/products", unknownCategory, 400)
@@ -343,6 +349,22 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	productPath := "/api/products/" + strconv.FormatInt(item.ID, 10)
 	if item.CategoryID != group.ID || item.Category != group.Name {
 		t.Fatalf("expected the selected category on the saved product: %s", saved.Body)
+	}
+	partial.product = item
+	partial.SKUs[0] = item.SKUs[0]
+	for _, cost := range []any{nil, -1, 100000001} {
+		secondSKU["cost"] = cost
+		save("PUT", productPath, partial, 400)
+	}
+	delete(secondSKU, "cost")
+	rejected := save("PUT", productPath, partial, 400)
+	if !strings.Contains(rejected.Body.String(), "第 2 个 SKU 的单件采购成本") {
+		t.Fatalf("expected the missing cost to identify the SKU: %s", rejected.Body)
+	}
+	unchanged := send("GET", productPath, "", nil, cookie, 200)
+	var afterRejection product
+	if err := json.Unmarshal(unchanged.Body.Bytes(), &afterRejection); err != nil || !reflect.DeepEqual(afterRejection, item) {
+		t.Fatalf("rejected cost changed the product: %s, %v", unchanged.Body, err)
 	}
 	send("DELETE", categoryPath, "", nil, cookie, 409)
 	send("PUT", categoryPath, "application/json", strings.NewReader(`{"name":"居家用品"}`), cookie, 200)
@@ -431,7 +453,13 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	}
 	duplicatePath := "/api/products/" + strconv.FormatInt(duplicate.ID, 10)
 	duplicate.Name = "收纳盒（改名）"
+	duplicate.SKUs[1].Cost = 0
 	save("PUT", duplicatePath, duplicate, 200)
+	free := send("GET", duplicatePath, "", nil, cookie, 200)
+	var updatedCopy product
+	if err := json.Unmarshal(free.Body.Bytes(), &updatedCopy); err != nil || len(updatedCopy.SKUs) != 2 || updatedCopy.SKUs[1].Cost != 0 {
+		t.Fatalf("expected an explicit zero cost to persist: %s, %v", free.Body, err)
+	}
 	send("DELETE", duplicatePath+"?revision=2", "", nil, cookie, 204)
 	original := send("GET", productPath, "", nil, cookie, 200)
 	var originalProduct product
