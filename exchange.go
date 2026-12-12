@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math/big"
 	"net/http"
 	"strconv"
 	"strings"
@@ -144,12 +145,18 @@ func (service *exchangeRates) fetch(ctx context.Context) (map[string]float64, er
 		return nil, errors.New("unexpected exchange rate base currency")
 	}
 	rates := make(map[string]float64)
+	var rate big.Rat
 	for currency, raw := range payload.Data.Rates {
+		// ParseFloat rejects fractions such as "1/2" that big.Rat would accept.
 		perCNY, err := strconv.ParseFloat(raw, 64)
 		if err != nil || !positive(perCNY, 100000000) || !currencyCode.MatchString(currency) {
 			continue
 		}
-		cnyPerUnit := 1 / perCNY
+		// Invert the original decimal so a quote on an exact cent doesn't round up again.
+		if _, ok := rate.SetString(raw); !ok {
+			continue
+		}
+		cnyPerUnit := floatValue(rate.Inv(&rate))
 		if between(cnyPerUnit, 0.00000001, 100000000) {
 			rates[currency] = cnyPerUnit
 		}
