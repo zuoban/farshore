@@ -141,7 +141,7 @@ const rateAutoSyncRoot = createRoot(byId("rate-auto-sync"));
 let rateAutoSync = true;
 const shippingMarkForm = byId("shipping-mark-form");
 const shippingMarksPath = "/shipping-marks";
-const shippingMarkState = { items: new Map(), editing: null, sequence: 0 };
+const shippingMarkState = { items: new Map(), editing: null, sequence: 0, itemsVersion: 0 };
 const mcpState = { source: "", token: "", pendingMethod: "", failed: false, sequence: 0 };
 const state = {
   products: [], categories: [], markets: [], rates: [], view: "products", canonicalHash: "#products",
@@ -490,6 +490,7 @@ async function loadShippingMarks() {
     if (!current()) return;
     shippingMarkState.items.clear();
     for (const item of items) shippingMarkState.items.set(item.id, item);
+    syncPurchaseMarks();
     renderShippingMarks();
   } catch (error) {
     if (!current()) return;
@@ -965,6 +966,37 @@ function searchPurchases() {
   loadPurchaseOrders();
 }
 
+function syncPurchaseMarks() {
+  shippingMarkState.itemsVersion++;
+  if (workspaceTabs.get("purchase-orders")?.panel === "purchase-editor" && !purchaseForm.hidden) {
+    renderPurchaseMarks(shippingMarkState.items.values(), purchaseForm.elements.shippingMarkId.value);
+  }
+}
+
+function renderPurchaseMarks(marks, selected) {
+  const select = purchaseForm.elements.shippingMarkId;
+  const saved = purchaseState.order?.shippingMark;
+  select.replaceChildren(new Option("不使用唛头", "0"));
+  if (saved) select.add(new Option(`${saved.name}（单据已保存）`, "saved"));
+  for (const mark of marks) {
+    if (saved && saved.id === mark.id && saved.name === mark.name && saved.text === mark.text) {
+      if (selected === String(mark.id)) selected = "saved";
+      continue;
+    }
+    select.add(new Option(mark.name, mark.id));
+  }
+  select.value = selected;
+  const error = select.value ? "" : "唛头已删除，请重新选择";
+  select.setCustomValidity(error);
+  if (error) {
+    const missing = new Option(error, "");
+    missing.disabled = true;
+    missing.hidden = true;
+    select.prepend(missing);
+    select.value = "";
+  }
+}
+
 async function openPurchaseEditor(key) {
   const sequence = purchaseState.editorRequest;
   const status = byId("purchase-load-status");
@@ -980,18 +1012,12 @@ async function openPurchaseEditor(key) {
   alertMessage(byId("purchase-form-status"));
   alertMessage(status, "正在读取采购信息…", "loading");
   try {
+    const markVersion = shippingMarkState.itemsVersion;
     const [item, marks] = await Promise.all([isNew ? null : request(`${purchaseListPath}/${key}`), request(shippingMarksPath)]);
     if (sequence !== purchaseState.editorRequest) return;
     purchaseState.order = item;
-    const select = purchaseForm.elements.shippingMarkId;
-    const saved = item?.shippingMark;
-    select.replaceChildren(new Option("不使用唛头", "0"));
-    if (saved) select.add(new Option(`${saved.name}（单据已保存）`, "saved"));
-    for (const mark of marks) {
-      if (saved && saved.id === mark.id && saved.name === mark.name && saved.text === mark.text) continue;
-      select.add(new Option(mark.name, mark.id));
-    }
-    select.value = saved ? "saved" : "0";
+    const currentMarks = markVersion === shippingMarkState.itemsVersion ? marks : shippingMarkState.items.values();
+    renderPurchaseMarks(currentMarks, item?.shippingMark ? "saved" : "0");
     if (item?.lines.length) {
       setLabelExport(`${purchaseListPath}/${key}/labels.xlsx`, `${purchaseNumber(key)}-labels.xlsx`);
     }
@@ -2345,6 +2371,7 @@ function mutateShippingMark(method, body) {
     shippingMarkState.sequence++;
     if (method === "DELETE") shippingMarkState.items.delete(item.id);
     else shippingMarkState.items.set(saved.id, saved);
+    syncPurchaseMarks();
     await closeDialog(shippingMarkDialog, { discardDraft: true });
     if (!workspace.hidden && state.view === "shipping-mark") {
       renderShippingMarks();
@@ -2604,6 +2631,7 @@ function purchaseEdited() {
 
 purchaseForm.addEventListener("input", (event) => {
   purchaseEdited();
+  if (event.target.name === "shippingMarkId") event.target.setCustomValidity("");
   if (event.target.name === "unitPrice" || event.target.name === "quantity") updatePurchaseTotal();
 });
 purchaseForm.addEventListener("submit", savePurchase);
