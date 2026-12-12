@@ -269,15 +269,17 @@ td.numeric, td.row-actions, td time { @apply tw:whitespace-nowrap; }
 
 .profit-metrics #profit-total dt { @apply tw:text-inherit; }
 
+#purchase-orders, #purchase-form { container-type: inline-size; }
+
 .purchase-filters, .purchase-info, .purchase-catalog { @apply tw:grid tw:gap-y-3 tw:gap-x-4; }
 
 .purchase-filters {
-  grid-template-columns: minmax(170px, 1fr) repeat(2, minmax(135px, .55fr)) auto;
+  grid-template-columns: minmax(0, 1fr) repeat(2, minmax(184px, .55fr)) auto;
   @apply tw:items-end tw:py-4 tw:px-6;
 }
 
 .purchase-info {
-  grid-template-columns: minmax(135px, .7fr) repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(184px, .7fr) repeat(2, minmax(0, 1fr));
   @apply tw:mt-3;
 }
 
@@ -366,14 +368,22 @@ td.numeric, td.row-actions, td time { @apply tw:whitespace-nowrap; }
   .purchase-catalog, .purchase-snapshot { @apply tw:col-span-full; }
 }
 
-@media (max-width: 900px) {
-  .purchase-filters { grid-template-columns: minmax(170px, 1fr) repeat(2, minmax(135px, .7fr)); }
+@container (max-width: 816px) {
+  .purchase-filters { grid-template-columns: minmax(0, 1fr) repeat(2, minmax(184px, .7fr)); }
   .purchase-filters .table-actions { @apply tw:col-span-full; }
 }
 
+@container (max-width: 688px) {
+  .purchase-filters, .purchase-info { @apply tw:grid-cols-2; }
+  .purchase-filters > :first-child, .purchase-info > :has(#purchase-shipping-mark) { @apply tw:col-span-full; }
+}
+
+@container (max-width: 448px) {
+  .purchase-filters, .purchase-info { @apply tw:grid-cols-1; }
+}
+
 @media (max-width: 760px) {
-  .purchase-filters, .purchase-info, .purchase-line { @apply tw:grid-cols-2; }
-  .purchase-filters > :first-child, .purchase-filters .table-actions { @apply tw:col-span-full; }
+  .purchase-line { @apply tw:grid-cols-2; }
   .purchase-filters, .purchase-product-title, .purchase-line, .purchase-status, .purchase-total {
     @apply tw:px-4;
   }
