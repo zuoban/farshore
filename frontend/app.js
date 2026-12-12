@@ -1813,7 +1813,12 @@ function workspaceDraftKey(key) {
 }
 
 function saveDraft(key, value) {
-  return draftTransaction("readwrite", (store) => value === undefined ? store.delete(key) : store.put(value, key));
+  return draftTransaction("readwrite", (store) => {
+    const request = value === undefined ? store.delete(key) : store.put(value, key);
+    // During pagehide the page may close before request events trigger auto-commit.
+    store.transaction.commit();
+    return request;
+  });
 }
 
 function loadDraft(key) {
@@ -1954,6 +1959,7 @@ async function openProductEditor(hash, id, fromPricing) {
 }
 
 function showProductVersion(editor, draft) {
+  editor.draftField = null;
   editor.revision = draft ? (draft.revision ?? 0) : (editor.item?.revision ?? 0);
   editor.conflict = Boolean(editor.id && editor.revision !== editor.item?.revision);
   prepareProduct(editor.item, draft);
@@ -1973,18 +1979,38 @@ function renderProductConflict(editor) {
       editor.conflict ? "服务器上的商品已更新。载入最新版本时会保留当前草稿。" : "有一份因版本冲突保留的草稿。";
 }
 
-function markProductDraftDirty() {
+const draftInputDelay = 300;
+
+function markProductDraftDirty(event) {
   const editor = productEditor;
-  if (!editor || productForm.hidden) return;
+  const field = event?.target;
+  // File changes are recorded by the upload control after validation.
+  if (!editor || productForm.hidden || field?.type === "file") return;
+
+  // Start single edits immediately. Coalesce consecutive keystrokes in the same field.
+  const typing = field && field === editor.draftField && event.timeStamp - editor.inputTime < draftInputDelay;
+  editor.draftField = field;
+  editor.inputTime = event?.timeStamp;
+  if (!typing) {
+    if (editor.timer !== null) cancelProductDraftTimer(editor);
+    writeProductDraft(editor.draftKey, readProductDraft());
+    return;
+  }
+  if (editor.timer === null) window.addEventListener("beforeunload", flushProductDraft);
+  else clearTimeout(editor.timer);
+  editor.timer = setTimeout(flushProductDraft, draftInputDelay);
+}
+
+function cancelProductDraftTimer(editor) {
   clearTimeout(editor.timer);
-  editor.timer = setTimeout(flushProductDraft, 300);
+  editor.timer = null;
+  window.removeEventListener("beforeunload", flushProductDraft);
 }
 
 function flushProductDraft() {
   const editor = productEditor;
   if (!editor || editor.timer === null) return;
-  clearTimeout(editor.timer);
-  editor.timer = null;
+  cancelProductDraftTimer(editor);
   writeProductDraft(editor.draftKey, readProductDraft());
 }
 
@@ -2354,10 +2380,7 @@ function mutateProduct(mutation, success, selectForPricing = false) {
       setProducts(state.products.filter((product) => product.id !== editor.id));
       archiveSelection.delete(editor.id);
     }
-    if (editor === productEditor) {
-      clearTimeout(editor.timer);
-      editor.timer = null;
-    }
+    if (editor === productEditor) cancelProductDraftTimer(editor);
     const draftCleared = await writeProductDraft(editor.draftKey);
     if (!item && editor.backup) await writeProductDraft(editor.backupKey);
     if (workspace.hidden) return;
