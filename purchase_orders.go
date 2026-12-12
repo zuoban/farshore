@@ -343,22 +343,6 @@ func groupPurchaseLines(lines []purchaseLine) []purchaseLine {
 	return grouped
 }
 
-// A new order can send zero, so the value alone cannot tell us whether
-// the decoder has already seen this field. Validation rejects negative values.
-type purchaseRevisionInput struct {
-	value int64
-	seen  bool
-}
-
-func (r *purchaseRevisionInput) UnmarshalJSON(raw []byte) error {
-	value, err := strconv.ParseInt(string(raw), 10, 64)
-	if r.seen || err != nil {
-		value = -1
-	}
-	r.value, r.seen = value, true
-	return nil
-}
-
 func (data *store) writePurchaseOrder(ctx *gin.Context) {
 	id, ok := writeID(ctx)
 	if !ok {
@@ -372,7 +356,7 @@ func (data *store) writePurchaseOrder(ctx *gin.Context) {
 	}
 	var request struct {
 		purchaseOrderInput
-		Revision purchaseRevisionInput `json:"revision"`
+		Revision revisionInput `json:"revision"`
 	}
 	if err := readJSON(ctx, &request); err != nil {
 		badRequest(ctx, err)

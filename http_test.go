@@ -455,13 +455,15 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	submitProducts := func(method, path string, payloads []string, status int, imageFields ...string) *httptest.ResponseRecorder {
+	submitProducts := func(method, path string, fields url.Values, status int, imageFields ...string) *httptest.ResponseRecorder {
 		t.Helper()
 		var buffer bytes.Buffer
 		form := multipart.NewWriter(&buffer)
-		for _, payload := range payloads {
-			if err := form.WriteField("product", payload); err != nil {
-				t.Fatal(err)
+		for name, values := range fields {
+			for _, value := range values {
+				if err := form.WriteField(name, value); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 		for _, field := range imageFields {
@@ -494,7 +496,7 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return submitProducts(method, path, []string{string(payload)}, status, imageFields...)
+		return submitProducts(method, path, url.Values{"product": {string(payload)}}, status, imageFields...)
 	}
 
 	categoryResponse := send("POST", "/api/categories", "application/json", strings.NewReader(`{"name":" 家居 "}`), cookie, 201)
@@ -528,6 +530,25 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	save("POST", "/api/products", unknownCategory, 400)
 	save("POST", "/api/products", item, 400, "images", "images")
 	submitProducts("POST", "/api/products", nil, 400)
+	// Supply raw revision fields so repeated keys survive JSON encoding.
+	draft, err := json.Marshal(map[string]any{"name": "旧表单", "logistics": item.Logistics, "skus": item.SKUs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	revisionForm := func(fields string) url.Values {
+		return url.Values{"product": {"{" + fields + string(draft[1:])}}
+	}
+	for _, fields := range []string{`"revision":null,`, `"revision":1,`, `"revision":0,"revision":0,`} {
+		submitProducts("POST", "/api/products", revisionForm(fields), http.StatusBadRequest)
+	}
+	legacyResponse := submitProducts("POST", "/api/products", revisionForm(""), http.StatusCreated)
+	var legacy product
+	if err := json.Unmarshal(legacyResponse.Body.Bytes(), &legacy); err != nil || legacy.Revision < 1 {
+		t.Fatalf("expected a new product without a supplied revision: %s", legacyResponse.Body)
+	}
+	legacyPath := "/api/products/" + strconv.FormatInt(legacy.ID, 10)
+	send("DELETE", legacyPath+"?revision="+strconv.FormatInt(legacy.Revision, 10), "", nil, cookie, http.StatusNoContent)
+
 	saved := save("POST", "/api/products?workspace="+status.WorkspaceID, item, 201, "images", "sku-image-0")
 	if err := json.Unmarshal(saved.Body.Bytes(), &item); err != nil {
 		t.Fatal(err)
@@ -542,8 +563,8 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	edited := item
 	edited.Name = "不应保存"
 	save("PUT", productPath+query, edited, 400)
-	submitProducts("PUT", productPath, []string{payload, payload}, 400)
-	if res := submitProducts("PUT", productPath, []string{payload}, 400, "product"); !strings.Contains(res.Body.String(), "product") {
+	submitProducts("PUT", productPath, url.Values{"product": {payload, payload}}, 400)
+	if res := submitProducts("PUT", productPath, url.Values{"product": {payload}}, 400, "product"); !strings.Contains(res.Body.String(), "product") {
 		t.Fatalf("expected the mixed text and file field to be identified: %s", res.Body)
 	}
 	partial.product = item
@@ -590,6 +611,24 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	save("PUT", productPath, stale, http.StatusConflict)
 	currentRevision := strconv.FormatInt(item.Revision, 10)
 	oldRevision := strconv.FormatInt(stale.Revision, 10)
+	for _, fields := range []string{"", `"revision":0,`} {
+		submitProducts("PUT", productPath, revisionForm(fields), http.StatusPreconditionRequired)
+	}
+	currentField := `"revision":` + currentRevision + `,`
+	oldField := `"revision":` + oldRevision + `,`
+	for _, fields := range []string{
+		oldField + currentField, currentField + oldField, currentField + currentField,
+		`"revision":0,` + currentField, `"revision":null,` + currentField, currentField + `"revision":null,`,
+		oldField + `"Revision":` + currentRevision + `,`,
+		`"revision":null,`, `"revision":-1,`, `"revision":1.5,`, `"revision":"2",`, `"revision":9223372036854775808,`,
+	} {
+		submitProducts("PUT", productPath, revisionForm(fields), http.StatusBadRequest)
+	}
+	submitProducts("PUT", productPath+"?revision="+oldRevision, revisionForm(currentField), http.StatusBadRequest)
+	mixed := revisionForm(currentField)
+	mixed.Set("revision", oldRevision)
+	submitProducts("PUT", productPath, mixed, http.StatusBadRequest)
+	submitProducts("PUT", productPath, revisionForm(currentField), http.StatusBadRequest, "revision")
 	send("DELETE", productPath+"?revision="+oldRevision, "", nil, cookie, http.StatusConflict)
 	send("DELETE", productPath, "", nil, cookie, http.StatusPreconditionRequired)
 	for _, query := range []string{
@@ -603,7 +642,7 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	}
 	detail := send("GET", productPath, "", nil, cookie, 200)
 	var latest product
-	if err := json.Unmarshal(detail.Body.Bytes(), &latest); err != nil || latest.Revision != stale.Revision+1 || latest.Description != "" {
+	if err := json.Unmarshal(detail.Body.Bytes(), &latest); err != nil || latest.Revision != stale.Revision+1 || !reflect.DeepEqual(latest, item) {
 		t.Fatalf("expected the current version after rejecting stale writes: %s, %v", detail.Body, err)
 	}
 	newCost := 26.0

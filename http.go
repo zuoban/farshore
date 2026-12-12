@@ -212,6 +212,10 @@ func (data *store) writeProduct(ctx *gin.Context) {
 	}
 	form := ctx.Request.MultipartForm
 	defer form.RemoveAll()
+	if len(ctx.Request.Form["revision"]) != 0 || len(form.File["revision"]) != 0 {
+		badRequest(ctx, errors.New("保存商品时请只在 product 的 JSON 中提供 revision"))
+		return
+	}
 	payload, err := multipartText(ctx.Request, "product", "")
 	if err != nil {
 		badRequest(ctx, err)
@@ -219,8 +223,9 @@ func (data *store) writeProduct(ctx *gin.Context) {
 	}
 	var input struct {
 		product
-		CategoryID *int64     `json:"categoryId"`
-		SKUs       []skuInput `json:"skus"`
+		CategoryID *int64        `json:"categoryId"`
+		SKUs       []skuInput    `json:"skus"`
+		Revision   revisionInput `json:"revision"`
 	}
 	if len(payload) > maxProductJSONSize || decodeJSON(strings.NewReader(payload), &input) != nil {
 		badRequest(ctx, errors.New("无法读取商品信息"))
@@ -232,7 +237,16 @@ func (data *store) writeProduct(ctx *gin.Context) {
 		item.Category = ""
 	}
 	item.ID = id
-	if id != 0 && item.Revision < 1 {
+	item.Revision = input.Revision.value
+	if id == 0 && item.Revision != 0 {
+		badRequest(ctx, errors.New("新增商品时请省略版本号，或只传一次 0"))
+		return
+	}
+	if item.Revision < 0 {
+		badRequest(ctx, errors.New("商品版本号须为正整数，且不能重复提供"))
+		return
+	}
+	if id != 0 && item.Revision == 0 {
 		ctx.JSON(http.StatusPreconditionRequired, gin.H{"error": "请先读取最新商品，保存时须提供其版本号"})
 		return
 	}
@@ -650,6 +664,22 @@ func shippingMarkWriteError(ctx *gin.Context, revision int64, err error) {
 	default:
 		storageError(ctx, err)
 	}
+}
+
+// Product and purchase forms can send zero on creation. Track presence
+// separately so a second revision cannot replace even an explicit zero.
+type revisionInput struct {
+	value int64
+	seen  bool
+}
+
+func (r *revisionInput) UnmarshalJSON(raw []byte) error {
+	value, err := strconv.ParseInt(string(raw), 10, 64)
+	if r.seen || err != nil {
+		value = -1
+	}
+	r.value, r.seen = value, true
+	return nil
 }
 
 // Zero means omitted. Keep malformed or repeated values distinct so validation
