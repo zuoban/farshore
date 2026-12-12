@@ -277,7 +277,8 @@ func TestMCPManagement(t *testing.T) {
 		t.Fatalf("expected only BOX-L to be awaiting packing: %v", rows)
 	}
 
-	// Legacy products can have the same code at nonadjacent positions.
+	// Restore valid packing so a rename can resolve the nonadjacent duplicate codes.
+	updated.Logistics.UnitsPerCarton = 20
 	updated.SKUs[2].Code = "BOX-S"
 	updated.SKUs[2].Cost = 28.75
 	if err := data.saveProduct(ctx, &updated, nil, nil); err != nil {
@@ -321,6 +322,36 @@ func TestMCPManagement(t *testing.T) {
 	call("quote_sku", byNumber, &current)
 	if current.Revision != reloaded.Revision || current.PurchaseCost != 35 || current.UnitsPerCarton != 12 {
 		t.Fatalf("expected the new third SKU after reloading: %+v", current)
+	}
+
+	// Renaming either match would pass product validation. Require an explicit selection.
+	rejectRename := func(args map[string]any, reason string) {
+		t.Helper()
+		args["productId"], args["skuCode"], args["code"] = id, "BOX-S", "BOX-S2"
+		reject("update_sku", args, reason)
+	}
+	rejectRename(map[string]any{}, "skuNumber")
+	rejectRename(map[string]any{"revision": reloaded.Revision}, "skuNumber")
+	rejectRename(map[string]any{"skuNumber": 3}, "版本号")
+	rejectRename(map[string]any{"skuNumber": 3, "revision": legacy.Revision}, "商品已更新")
+	for _, number := range []int{0, -1, 2, 4} {
+		rejectRename(map[string]any{"skuNumber": number, "revision": reloaded.Revision}, "序号")
+	}
+	byNumber["cost"] = 36
+	reject("update_sku", byNumber, "重复")
+	var unchanged product
+	call("get_product", map[string]any{"productId": id}, &unchanged)
+	if !reflect.DeepEqual(unchanged, reloaded) {
+		t.Fatalf("rejected SKU edits changed the product: %+v", unchanged)
+	}
+
+	byNumber["code"] = "BOX-S2"
+	var renamed, savedRename product
+	call("update_sku", byNumber, &renamed)
+	call("get_product", map[string]any{"productId": id}, &savedRename)
+	reloaded.SKUs[2].Code, reloaded.SKUs[2].Cost = "BOX-S2", 36
+	if renamed.Revision != reloaded.Revision+1 || !reflect.DeepEqual(renamed.SKUs, reloaded.SKUs) || !reflect.DeepEqual(savedRename, renamed) {
+		t.Fatalf("expected only the third SKU to change: returned %+v, saved %+v", renamed, savedRename)
 	}
 }
 

@@ -78,6 +78,7 @@ type skuAddition struct {
 type skuChanges struct {
 	skuLookup
 	productPrecondition
+	SKUNumber      *int                `json:"skuNumber,omitempty" jsonschema:"One-based position in the full skus array from get_product. Required for repeated codes. Supply revision with it"`
 	Code           *string             `json:"code,omitempty" jsonschema:"New SKU code when renaming"`
 	Name           *string             `json:"name,omitempty"`
 	Cost           *float64            `json:"cost,omitempty" jsonschema:"Unit purchase cost in CNY"`
@@ -97,7 +98,7 @@ func registerProductTools(server *mcp.Server, data *store) {
 	addMCPTool(server, "create_product", "Create a product with default logistics and at least one SKU.", false, data.createMCPProduct)
 	addMCPTool(server, "update_product", "Update selected product fields. Omitted fields are preserved.", false, data.updateMCPProduct)
 	addMCPTool(server, "add_sku", "Add a SKU to an existing product.", false, data.addMCPSKU)
-	addMCPTool(server, "update_sku", "Update selected fields of an existing SKU. Omitted fields are preserved.", false, data.updateMCPSKU)
+	addMCPTool(server, "update_sku", "Update selected fields of an existing SKU. Omitted fields are preserved. For repeated codes, supply skuNumber and revision from get_product and rename the selected SKU so all codes are unique.", false, data.updateMCPSKU)
 	addMCPTool(server, "list_categories", "List product categories and their IDs.", true, listMCPItems(data.categories))
 	addMCPTool(server, "save_category", "Create or rename a product category.", false, data.saveMCPCategory)
 }
@@ -222,19 +223,44 @@ func (data *store) addMCPSKU(ctx context.Context, input skuAddition) (product, e
 	})
 }
 
-func (data *store) updateMCPSKU(ctx context.Context, input skuChanges) (product, error) {
-	return data.changeMCPProduct(ctx, input.ProductID, input.Revision, func(item *product) error {
-		for index := range item.SKUs {
-			entry := &item.SKUs[index]
-			if entry.Code == input.SKUCode {
-				assignIfSet(&entry.Code, input.Code)
-				assignIfSet(&entry.Name, input.Name)
-				assignIfSet(&entry.Cost, input.Cost)
-				assignIfSet(&entry.Notes, input.Notes)
-				return updateMCPSKUOverrides(&entry.Overrides, input.Overrides, input.ClearOverrides)
-			}
+func (input skuChanges) targetSKU(skus []sku) (*sku, error) {
+	if input.SKUNumber != nil {
+		n := *input.SKUNumber
+		if n < 1 || n > len(skus) || skus[n-1].Code != input.SKUCode {
+			return nil, errors.New("未找到匹配的 SKU，请用 get_product 核对 SKU 序号和编码")
 		}
-		return mcpStorageError(sql.ErrNoRows)
+		return &skus[n-1], nil
+	}
+	var match *sku
+	for i := range skus {
+		if skus[i].Code != input.SKUCode {
+			continue
+		}
+		if match != nil {
+			return nil, errors.New("SKU 编码重复，请用 get_product 核对目标规格后提供 skuNumber 和 revision")
+		}
+		match = &skus[i]
+	}
+	if match == nil {
+		return nil, mcpStorageError(sql.ErrNoRows)
+	}
+	return match, nil
+}
+
+func (data *store) updateMCPSKU(ctx context.Context, input skuChanges) (product, error) {
+	if input.SKUNumber != nil && input.Revision == nil {
+		return product{}, errors.New("按 SKU 序号修改时，请提供 get_product 返回的商品版本号（revision）")
+	}
+	return data.changeMCPProduct(ctx, input.ProductID, input.Revision, func(item *product) error {
+		entry, err := input.targetSKU(item.SKUs)
+		if err != nil {
+			return err
+		}
+		assignIfSet(&entry.Code, input.Code)
+		assignIfSet(&entry.Name, input.Name)
+		assignIfSet(&entry.Cost, input.Cost)
+		assignIfSet(&entry.Notes, input.Notes)
+		return updateMCPSKUOverrides(&entry.Overrides, input.Overrides, input.ClearOverrides)
 	})
 }
 

@@ -103,11 +103,13 @@ update_sku {"productId":123,"skuCode":"BOX-S","cost":35,"revision":7}
 quote_sku {"productId":123,"skuCode":"BOX-S","revision":8}
 ```
 
-`update_product`、`update_sku` 和 `add_sku` 可传入 `get_product` 或上次成功写入返回的商品版本号 `revision`。若商品已更新，本次修改不会写入。请重新读取商品并核对变化后再提交。版本号须为正整数，省略时仍按最新档案修改指定字段。
+`update_product`、`update_sku` 和 `add_sku` 可传入 `get_product` 或上次成功写入返回的商品版本号 `revision`。若商品已更新，本次修改不会写入。请重新读取商品并核对变化后再提交。版本号须为正整数。未指定 SKU 序号时，可省略版本号，按最新档案修改指定字段。
 
 `search_products` 按商品名称、SKU 编码或 SKU 名称做子串匹配，搜索时忽略大小写，保留重音符号。例如输入 `été` 可找到 `ÉTÉ`。调用 `update_sku` 或 `quote_sku` 时，仍须使用商品档案中的完整原始编码。
 
-旧商品有多个 SKU 共用编码时，先调用 `get_product`，从完整的 `skus` 列表中按顺序找到目标规格，序号从 1 开始。调用 `quote_sku` 时同时传入 `skuNumber` 和该次返回的 `revision`。例如，商品版本为 7、目标规格在第 3 位时，可调用 `quote_sku {"productId":123,"skuCode":"BOX-S","skuNumber":3,"revision":7}`。若商品已更新，请重新读取并核对规格后再报价。
+旧商品有多个 SKU 共用编码时，先调用 `get_product`，从完整的 `skus` 列表中按顺序找到目标规格，序号从 1 开始。`quote_sku` 和 `update_sku` 按序号操作时，都须同时传入 `skuNumber` 和该次返回的 `revision`。例如，商品版本为 7、目标规格在第 3 位时，可调用 `quote_sku {"productId":123,"skuCode":"BOX-S","skuNumber":3,"revision":7}`。
+
+`update_sku` 遇到同码规格时必须指定序号。用 `skuCode` 传原编码，用 `code` 传新编码。例如，给第 3 个规格改编码可调用 `update_sku {"productId":123,"skuCode":"BOX-S","skuNumber":3,"revision":7,"code":"BOX-S2"}`。若序号与原编码不符、版本已过期或改完后商品内仍有重复编码，本次修改不会写入。需要同时改多个编码时，请在网页编辑商品后一次保存。
 
 更新时省略的字段会保留。用 `update_product` 将 `categoryId` 设为 `0` 可取消分类。用 `update_sku` 的 `clearOverrides` 指定要恢复继承的物流字段，例如 `["weight", "unitsPerCarton"]`。图片上传与记录删除通过网页操作。
 
