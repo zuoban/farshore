@@ -166,11 +166,15 @@ func (data *store) listPurchaseOrders(ctx *gin.Context) {
 		badRequest(ctx, errors.New("请检查搜索词或采购日期范围"))
 		return
 	}
+	// Keep both bounds indexable. An empty start sorts before every YYYY-MM-DD date.
+	if to == "" {
+		to = "9999-12-31"
+	}
 	rows, err := data.db.QueryContext(ctx.Request.Context(), `SELECT p.id, p.purchase_date, p.supplier,
 		(SELECT COUNT(*) FROM purchase_order_lines WHERE order_id=p.id),
 		(SELECT SUM((quantity * unit_price_10000 + 50) / 100) FROM purchase_order_lines WHERE order_id=p.id)
 		FROM purchase_orders p
-		WHERE (?1='' OR p.purchase_date>=?1) AND (?2='' OR p.purchase_date<=?2)
+		WHERE p.purchase_date BETWEEN ?1 AND ?2
 		AND (?3='' OR instr(lower(p.supplier), lower(?3))>0 OR instr(lower(printf('CG-%06d', p.id)), lower(?3))>0 OR EXISTS (
 			SELECT 1 FROM purchase_order_lines WHERE order_id=p.id AND instr(lower(sku_code), lower(?3))>0
 		))

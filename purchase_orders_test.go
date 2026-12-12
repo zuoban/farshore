@@ -205,13 +205,17 @@ func TestPurchaseOrderHistory(t *testing.T) {
 	if order.TotalCents != 801 || order.LineCount != 2 || order.Supplier != "深圳供货商" || order.Lines[0].UnitPrice10000 != 10025 {
 		t.Fatalf("incorrect saved order: %+v", order)
 	}
-	listed := send(http.MethodGet, path+"?q=box-l&from=2026-03-01&to=2026-03-01", nil, http.StatusOK)
-	if !strings.Contains(listed.Body.String(), `"totalCents":"801"`) {
-		t.Fatalf("SKU/date search missed the order: %s", listed.Body)
+	for _, query := range []string{"?q=box-l&from=2026-03-01&to=2026-03-01", "?from=2026-03-01", "?to=2026-03-01", "?from=&to="} {
+		listed := send(http.MethodGet, path+query, nil, http.StatusOK)
+		if !strings.Contains(listed.Body.String(), `"totalCents":"801"`) {
+			t.Fatalf("search %s missed the order: %s", query, listed.Body)
+		}
 	}
-	excluded := send(http.MethodGet, path+"?from=2026-03-02", nil, http.StatusOK)
-	if !strings.Contains(excluded.Body.String(), `"items":[]`) {
-		t.Fatalf("date filter returned the order: %s", excluded.Body)
+	for _, query := range []string{"?from=2026-03-02", "?to=2026-02-28"} {
+		excluded := send(http.MethodGet, path+query, nil, http.StatusOK)
+		if !strings.Contains(excluded.Body.String(), `"items":[]`) {
+			t.Fatalf("search %s returned the order: %s", query, excluded.Body)
+		}
 	}
 
 	for _, invalid := range []string{"", "0", "-1", "1.5", "9223372036854775808", "1&revision=2"} {
