@@ -376,6 +376,10 @@ func validateNewPurchaseSKUs(lines []purchaseLine) error {
 	return nil
 }
 
+// Legacy catalogs can repeat a code. Snapshot both the details and the photo
+// from the first SKU in catalog order, even when that SKU has no photo.
+const purchaseSKUFilterSQL = `WHERE s.product_id=? AND s.code=? ORDER BY s.position LIMIT 1`
+
 func (data *store) savePurchaseOrder(ctx context.Context, id int64, input purchaseOrderInput) (int64, error) {
 	tx, err := data.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -456,7 +460,7 @@ func (data *store) savePurchaseOrder(ctx context.Context, id int64, input purcha
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO purchase_line_images(order_id, line_number, media_type, content)
 			SELECT ?, ?, i.media_type, i.content FROM skus s LEFT JOIN images i ON i.id=s.image_id
-			WHERE s.product_id=? AND s.code=?`, id, index+1, line.ProductID, line.SKUCode); err != nil {
+			`+purchaseSKUFilterSQL, id, index+1, line.ProductID, line.SKUCode); err != nil {
 			return 0, err
 		}
 	}
@@ -504,8 +508,9 @@ func purchaseLineSnapshot(ctx context.Context, tx *sql.Tx, entry purchaseLineInp
 		if !exists {
 			return line, sql.ErrNoRows
 		}
-	} else if err := tx.QueryRowContext(ctx, `SELECT p.id, p.name, s.code, s.name, s.notes, `+skuUnitsPerCartonSQL+` FROM skus s JOIN products p ON p.id=s.product_id
-		WHERE s.product_id=? AND s.code=?`, entry.ProductID, entry.SKUCode).Scan(&line.ProductID, &line.ProductName, &line.SKUCode, &line.SKUName, &line.SKUNotes, &line.UnitsPerCarton); err != nil {
+	} else if err := tx.QueryRowContext(ctx, `SELECT p.id, p.name, s.code, s.name, s.notes, `+skuUnitsPerCartonSQL+`
+		FROM skus s JOIN products p ON p.id=s.product_id `+purchaseSKUFilterSQL, entry.ProductID, entry.SKUCode).
+		Scan(&line.ProductID, &line.ProductName, &line.SKUCode, &line.SKUName, &line.SKUNotes, &line.UnitsPerCarton); err != nil {
 		return line, err
 	}
 	line.Quantity = entry.Quantity

@@ -377,6 +377,46 @@ func TestPurchaseOrderHistory(t *testing.T) {
 	}
 }
 
+func TestPurchaseOrderLegacyDuplicateCodes(t *testing.T) {
+	ctx := t.Context()
+	data, err := openStore(filepath.Join(t.TempDir(), "legacy.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { data.db.Close() })
+	item := product{Name: "收纳盒", Logistics: logistics{UnitsPerCarton: 12}, SKUs: []sku{
+		{Code: "A", Name: "白色", Notes: "单独装袋", Overrides: logisticsOverrides{UnitsPerCarton: new(5)}},
+		{Code: "A", Name: "旧白色"},
+		{Code: "B", Name: "蓝色"},
+		{Code: "B", Name: "旧蓝色", Notes: "旧备注", Overrides: logisticsOverrides{UnitsPerCarton: new(3)}},
+	}}
+	content, err := encodeSKUQR("photo", 192)
+	if err != nil {
+		t.Fatal(err)
+	}
+	photo := upload{mediaType: "image/png", content: content}
+	if err := data.saveProduct(ctx, &item, nil, map[int]upload{0: photo, 3: photo}); err != nil {
+		t.Fatal(err)
+	}
+	price := new(int64(10000))
+	id, err := data.savePurchaseOrder(ctx, 0, purchaseOrderInput{Date: "2026-03-01", Supplier: "供应商", Lines: []purchaseLineInput{
+		{ProductID: item.ID, SKUCode: "A", Quantity: 6, UnitPrice10000: price},
+		{ProductID: item.ID, SKUCode: "B", Quantity: 6, UnitPrice10000: price},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	book := cartonWorkbook(t, data, id)
+	checkPackingCells(t, book, map[string]string{
+		"B2": "白色", "C2": "单独装袋", "I2": "5", "J2": "2",
+		"B3": "蓝色", "C3": "", "D3": "无 SKU 图片", "I3": "12", "J3": "1",
+	})
+	pictures, err := book.GetPictures(purchaseLabelSheet, "D2")
+	if err != nil || len(pictures) != 1 || !bytes.Equal(pictures[0].File, content) {
+		t.Fatalf("expected the first matching SKU's photo at D2: %v", err)
+	}
+}
+
 func savePurchaseWithPhotos(t *testing.T, data *store, codes ...string) (int64, product, map[int]upload) {
 	t.Helper()
 	ctx := t.Context()

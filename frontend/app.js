@@ -774,20 +774,31 @@ function replaceSelectOptions(select, options, fallback = "") {
   select.value = options.some((option) => option.value === selected) ? selected : fallback;
 }
 
+// Order lines identify a SKU by product and code. Older catalogs can repeat a code.
+function lineSKUChoices({ skus }) {
+  if (skus.length < 2) return skus;
+  const firstByCode = new Map();
+  for (const sku of skus) {
+    if (!firstByCode.has(sku.code)) firstByCode.set(sku.code, sku);
+  }
+  return firstByCode.size === skus.length ? skus : [...firstByCode.values()];
+}
+
 function renderLineSKUs(line, selectSingle = false) {
   const productId = Number(line.querySelector('[name="productId"]').value);
   const item = state.products.find((product) => product.id === productId);
   const select = line.querySelector('[name="skuCode"]');
+  const skus = item ? lineSKUChoices(item) : [];
   replaceSelectOptions(select, [
     new Option(item ? "选择 SKU" : "先选择商品", ""),
-    ...(item?.skus || []).map((sku) => {
+    ...skus.map((sku) => {
       const option = skuOption(sku);
       option.dataset.unitsPerCarton = sku.unitsPerCarton;
       return option;
     }),
   ]);
   select.disabled = !item;
-  if (selectSingle && item?.skus.length === 1) select.value = item.skus[0].code;
+  if (selectSingle && skus.length === 1) select.value = skus[0].code;
 }
 
 function renderLineCatalog(line, productId, skuCode) {
@@ -1221,7 +1232,7 @@ function renderPurchaseSkuOptions() {
   const inOrder = purchaseSkuMatcher(rows);
   const groups = state.products.filter(({ skus }) => skus.length).map((product) => ({
     product,
-    options: product.skus.map((sku) => ({
+    options: lineSKUChoices(product).map((sku) => ({
       sku, productId: product.id, key: `${product.id}:${sku.code}`, disabled: inOrder(product.id, product.name, sku.code),
     })),
   }));
