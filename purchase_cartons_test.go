@@ -220,11 +220,13 @@ func TestLegacyPurchaseCartonCounts(t *testing.T) {
 		INSERT INTO products(id,name,description,updated_at,logistics) VALUES
 			(1,'旧商品','',0,'{"unitsPerCarton":12}'),(2,'旧商品','',0,'{"unitsPerCarton":40}');
 		INSERT INTO skus(product_id,position,code,name,cost,notes,overrides) VALUES
-			(1,0,'A','白',1,'原备注','{}'),(2,0,'A','白',1,'原备注','{}'),(1,1,'B','蓝',1,'蓝色备注','{"unitsPerCarton":5}');
+			(1,0,'A','白',1,'原备注','{}'),(2,0,'A','白',1,'原备注','{}'),(1,1,'B','蓝',1,'蓝色备注','{"unitsPerCarton":5}'),
+			(1,2,'C','红',1,'红色备注','{"unitsPerCarton":-1}');
 		INSERT INTO purchase_orders(id,purchase_date,supplier,notes) VALUES(1,'2026-03-01','旧供应商','');
 		INSERT INTO purchase_order_marks(order_id,mark_id,name,text) VALUES(1,1,'旧唛头','MANILA');
 		INSERT INTO purchase_order_lines(order_id,line_number,product_id,product_name,sku_code,sku_name,quantity,unit_price_10000) VALUES
-			(1,1,1,'旧商品','A','白',24,0),(1,2,NULL,'旧商品','B','蓝',1,0),(1,3,NULL,'旧商品','A','白',20,0);`)
+			(1,1,1,'旧商品','A','白',24,0),(1,2,NULL,'旧商品','B','蓝',1,0),(1,3,NULL,'旧商品','A','白',20,0),
+			(1,4,1,'旧商品','C','红',10,0);`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,12 +242,14 @@ func TestLegacyPurchaseCartonCounts(t *testing.T) {
 	}
 	book := cartonWorkbook(t, data, 1)
 	checkPackingCells(t, book, map[string]string{"C2": "原备注", "C3": "蓝色备注", "C4": "", "I2": "12", "J2": "2", "I3": "5", "J3": "1",
-		"I4": "待确认", "J4": "待确认", "J5": "待确认"})
-	pictures, err := book.GetPictures(purchaseLabelSheet, "H4")
-	if err != nil || len(pictures) != 1 {
-		t.Fatalf("expected legacy carton mark in H4: %v", err)
+		"I4": "待确认", "J4": "待确认", "C5": "红色备注", "I5": "待确认", "J5": "待确认", "J6": "待确认"})
+	for _, mark := range []struct{ cell, code string }{{"H4", "A"}, {"H5", "C"}} {
+		pictures, err := book.GetPictures(purchaseLabelSheet, mark.cell)
+		if err != nil || len(pictures) != 1 {
+			t.Fatalf("expected legacy carton mark in %s: %v", mark.cell, err)
+		}
+		checkCartonFooter(t, checkA5Artwork(t, pictures[0].File, mark.code), "QTY: TBD")
 	}
-	checkCartonFooter(t, checkA5Artwork(t, pictures[0].File, "A"), "QTY: TBD")
 }
 
 func TestCartonMarkTextLayoutLimits(t *testing.T) {

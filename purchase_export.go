@@ -257,8 +257,9 @@ func writePurchaseLabelRow(book *excelize.File, row int, line purchaseLine, file
 			}
 		}
 	}
+	packingKnown := line.UnitsPerCarton > 0
 	var packing, count any = line.UnitsPerCarton, line.CartonCount
-	if line.UnitsPerCarton == 0 {
+	if !packingKnown {
 		packing, count = "待确认", "待确认"
 	}
 	values := []any{line.ProductName, line.SKUName, line.SKUNotes, photoStatus, line.SKUCode, line.Quantity, nil, nil, packing, count}
@@ -274,7 +275,7 @@ func writePurchaseLabelRow(book *excelize.File, row int, line purchaseLine, file
 		return err
 	}
 	packingCaption := "QTY: TBD"
-	if line.UnitsPerCarton > 0 {
+	if packingKnown {
 		packingCaption = fmt.Sprintf("QTY: %d PCS", line.UnitsPerCarton)
 	}
 	data, err = carton.withLabel(qr, line.SKUCode, line.SKUName, packingCaption)
