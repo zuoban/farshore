@@ -3,11 +3,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"image"
 	"image/png"
 	"net/http"
+	"os"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
@@ -42,17 +44,76 @@ func (data *store) exportPurchaseLabels(ctx *gin.Context) {
 	ctx.Data(http.StatusOK, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", content.Bytes())
 }
 
+type purchaseLabelPhoto struct {
+	upload
+	offset int64
+	size   int // Nonzero when the image is in the temporary file.
+}
+
+type purchaseLabelSnapshot struct {
+	purchaseOrder
+	photos []purchaseLabelPhoto
+	spill  *os.File
+}
+
 func (data *store) purchaseLabelWorkbook(ctx context.Context, id int64) (*bytes.Buffer, error) {
-	tx, err := data.db.BeginTx(ctx, nil)
-	if err != nil {
+	var order purchaseLabelSnapshot
+	defer order.close()
+	if err := order.load(ctx, data.db, id, maxImageSize); err != nil {
 		return nil, err
+	}
+	return order.workbook(ctx)
+}
+
+func (order *purchaseLabelSnapshot) close() {
+	if order.spill != nil {
+		order.spill.Close()
+		os.Remove(order.spill.Name())
+	}
+}
+
+// Capture text and photos in one transaction. Release the store's only connection
+// before rendering, without holding up to 100 full-size photos in memory.
+func (order *purchaseLabelSnapshot) load(ctx context.Context, db *sql.DB, id int64, memoryLimit int) error {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
 	}
 	defer tx.Rollback()
-	order, err := readPurchaseOrder(ctx, tx, id)
+	order.purchaseOrder, err = readPurchaseOrder(ctx, tx, id)
 	if err != nil {
-		return nil, err
+		return err
 	}
+	order.photos = make([]purchaseLabelPhoto, len(order.Lines))
+	var offset int64
+	for index, line := range order.Lines {
+		photo := &order.photos[index]
+		photo.upload, err = readPurchaseLineImage(ctx, tx, id, line.Number)
+		if err != nil {
+			return err
+		}
+		if len(photo.content) <= memoryLimit {
+			memoryLimit -= len(photo.content)
+			continue
+		}
+		if order.spill == nil {
+			order.spill, err = os.CreateTemp("", "farshore-labels-*")
+			if err != nil {
+				return err
+			}
+		}
+		photo.offset = offset
+		photo.size, err = order.spill.Write(photo.content)
+		if err != nil {
+			return err
+		}
+		offset += int64(photo.size)
+		photo.content = nil
+	}
+	return tx.Commit()
+}
 
+func (order *purchaseLabelSnapshot) workbook(ctx context.Context) (*bytes.Buffer, error) {
 	book := excelize.NewFile()
 	defer book.Close()
 	if err := formatPurchaseLabelSheet(book, len(order.Lines)); err != nil {
@@ -70,14 +131,20 @@ func (data *store) purchaseLabelWorkbook(ctx context.Context, id int64) (*bytes.
 	var total int64
 	allKnown := true
 	for index, line := range order.Lines {
-		file, err := readPurchaseLineImage(ctx, tx, id, line.Number)
-		if err != nil {
+		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		photo := order.photos[index]
+		if photo.size > 0 {
+			photo.content = make([]byte, photo.size)
+			if _, err := order.spill.ReadAt(photo.content, photo.offset); err != nil {
+				return nil, err
+			}
 		}
 		total += line.CartonCount
 		allKnown = allKnown && line.CartonCount > 0
 		row := index + 2
-		if err := writePurchaseLabelRow(book, row, line, file, carton); err != nil {
+		if err := writePurchaseLabelRow(book, row, line, photo.upload, carton); err != nil {
 			return nil, err
 		}
 		if line.groupSize > 1 {
@@ -93,7 +160,7 @@ func (data *store) purchaseLabelWorkbook(ctx context.Context, id int64) (*bytes.
 	if err := book.SetSheetRow(purchaseLabelSheet, "I"+strconv.Itoa(len(order.Lines)+2), &[]any{"合计箱数", totalValue}); err != nil {
 		return nil, err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	return book.WriteToBuffer()

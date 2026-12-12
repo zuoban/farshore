@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/makiuchi-d/gozxing"
 	"github.com/makiuchi-d/gozxing/qrcode"
@@ -361,6 +363,66 @@ func TestPurchaseOrderHistory(t *testing.T) {
 	rows, err := book.GetRows(purchaseLabelSheet)
 	if err != nil || len(rows) != 3 || strings.Join(rows[1], "|") != "收纳盒|小号|分装\n勿压||BOX-S|4|||20|1" || rows[2][9] != "1" {
 		t.Fatalf("incorrect worksheet values: %v (%v)", rows, err)
+	}
+}
+
+func TestPurchaseLabelSnapshotSurvivesEdits(t *testing.T) {
+	ctx := t.Context()
+	data, err := openStore(filepath.Join(t.TempDir(), "orders.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { data.db.Close() })
+	item := product{Name: "收纳盒", Logistics: logistics{UnitsPerCarton: 5}}
+	images := make(map[int]upload)
+	for i, code := range []string{"BOX-S", "BOX-M", "BOX-L"} {
+		item.SKUs = append(item.SKUs, sku{Code: code, Name: code})
+		content, err := encodeSKUQR(code, 192)
+		if err != nil {
+			t.Fatal(err)
+		}
+		images[i] = upload{mediaType: "image/png", content: content}
+	}
+	if err := data.saveProduct(ctx, &item, nil, images); err != nil {
+		t.Fatal(err)
+	}
+	input := purchaseOrderInput{Date: "2026-03-01", Supplier: "供应商"}
+	for _, entry := range item.SKUs {
+		input.Lines = append(input.Lines, purchaseLineInput{ProductID: item.ID, SKUCode: entry.Code, Quantity: 1, UnitPrice10000: new(int64(10000))})
+	}
+	id, err := data.savePurchaseOrder(ctx, 0, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snapshot purchaseLabelSnapshot
+	defer snapshot.close()
+	// Keep the first image in memory and spill the remaining two.
+	if err := snapshot.load(ctx, data.db, id, len(images[0].content)); err != nil {
+		t.Fatal(err)
+	}
+	// An edit on the sole connection must finish before the workbook is rendered.
+	editCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	input.Revision = 1
+	input.Lines = []purchaseLineInput{{Number: 3, Quantity: 20, UnitPrice10000: new(int64(10000))}}
+	if _, err := data.savePurchaseOrder(editCtx, id, input); err != nil {
+		t.Fatal(err)
+	}
+	content, err := snapshot.workbook(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	book, err := excelize.OpenReader(content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer book.Close()
+	checkPackingCells(t, book, map[string]string{"E2": "BOX-S", "E3": "BOX-M", "E4": "BOX-L", "F4": "1", "J5": "3"})
+	for i, cell := range []string{"D2", "D3", "D4"} {
+		photos, err := book.GetPictures(purchaseLabelSheet, cell)
+		if err != nil || len(photos) != 1 || !bytes.Equal(photos[0].File, images[i].content) {
+			t.Fatalf("expected the original photo at %s: %v", cell, err)
+		}
 	}
 }
 
