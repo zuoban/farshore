@@ -54,6 +54,18 @@ function ShippingMarkForm(dialog) {
     <form id="shipping-mark-form" className="dialog-form">
       <FormHeader {...dialog} />
       <div className="dialog-body tw:grid tw:gap-3">
+        <section id="shipping-mark-conflict" className="tw:min-w-0 tw:rounded-md tw:bg-raised tw:p-3 tw:text-sm"
+          aria-labelledby="shipping-mark-latest-title" aria-describedby="shipping-mark-conflict-hint" tabIndex={-1} hidden>
+          <div className="tw:flex tw:items-center tw:justify-between tw:gap-2">
+            <h3 id="shipping-mark-latest-title" className="tw:font-semibold">最新版本</h3>
+            <Button id="load-latest-shipping-mark" variant="outline" size="sm" type="button">载入最新内容</Button>
+          </div>
+          <div className="tw:my-2 tw:max-h-32 tw:overflow-auto tw:wrap-anywhere" tabIndex={0}>
+            <p id="shipping-mark-latest-name" className="tw:font-medium" />
+            <p id="shipping-mark-latest-text" className="tw:whitespace-pre-wrap" />
+          </div>
+          <FieldDescription id="shipping-mark-conflict-hint" role="status">下方保留了你的输入，请核对最新版本后再操作。</FieldDescription>
+        </section>
         <EditorField id="shipping-mark-name" label="唛头名称">
           <Input id="shipping-mark-name" name="name" maxLength={80} placeholder="例如：菲律宾唛头" required />
         </EditorField>
@@ -65,7 +77,7 @@ function ShippingMarkForm(dialog) {
       <FormError id="shipping-mark-error" className="dialog-error" />
       <FormDialogFooter dialogId={dialog.dialogId}
         secondaryAction={<Button id="delete-shipping-mark" variant="ghost-destructive" type="button" busyIndicator hidden>删除唛头</Button>}>
-        <Button type="submit" busyIndicator>保存唛头</Button>
+        <Button id="save-shipping-mark" type="submit" busyIndicator>保存唛头</Button>
       </FormDialogFooter>
     </form>
   );

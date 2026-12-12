@@ -98,7 +98,7 @@ func newRouter(data *store, gate *access, rates *exchangeRates, mcpToken string,
 	private.GET("/shipping-marks", data.listShippingMarks)
 	private.POST("/shipping-marks", data.writeShippingMark)
 	private.PUT("/shipping-marks/:id", data.writeShippingMark)
-	private.DELETE("/shipping-marks/:id", data.deleteShippingMark)
+	private.DELETE("/shipping-marks/:id", uniqueQueryParams("revision"), data.deleteShippingMark)
 	registerMCP(router, private, data, rates, mcpToken)
 	return router, nil
 }
@@ -576,9 +576,14 @@ func (data *store) writeShippingMark(ctx *gin.Context) {
 	if !ok {
 		return
 	}
+	if _, present := ctx.GetQuery("revision"); present {
+		badRequest(ctx, errors.New("编辑唛头时请在 JSON 中提供版本号"))
+		return
+	}
 	var input struct {
-		Name string  `json:"name"`
-		Text *string `json:"text"`
+		Name     string          `json:"name"`
+		Text     *string         `json:"text"`
+		Revision json.RawMessage `json:"revision"`
 	}
 	if err := readJSON(ctx, &input); err != nil {
 		badRequest(ctx, err)
@@ -594,12 +599,13 @@ func (data *store) writeShippingMark(ctx *gin.Context) {
 		return
 	}
 	item := shippingMark{ID: id, Name: input.Name, Text: *input.Text}
+	// Only omission opts a legacy client out of the guard, never an explicit null or zero.
+	if input.Revision != nil && (id == 0 || json.Unmarshal(input.Revision, &item.Revision) != nil || item.Revision < 1) {
+		badRequest(ctx, errors.New("只有编辑唛头时可提供版本号，且版本号须为正整数"))
+		return
+	}
 	if err := data.saveShippingMark(ctx.Request.Context(), &item); err != nil {
-		if errors.Is(err, errDuplicateShippingMark) {
-			ctx.JSON(http.StatusConflict, gin.H{"error": err.Error()})
-			return
-		}
-		storageError(ctx, err)
+		shippingMarkWriteError(ctx, item.Revision, err)
 		return
 	}
 	ctx.JSON(writeStatus(id), item)
@@ -610,11 +616,37 @@ func (data *store) deleteShippingMark(ctx *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := changed(data.db.ExecContext(ctx.Request.Context(), `DELETE FROM shipping_marks WHERE id=?`, id)); err != nil {
-		storageError(ctx, err)
+	// Accept empty legacy JSON bodies, but never silently ignore a revision in the body.
+	if ctx.Request.ContentLength != 0 && readJSON(ctx, &struct{}{}) != nil {
+		badRequest(ctx, errors.New("删除唛头时请在查询参数中提供版本号，请求体不能包含字段"))
+		return
+	}
+	var revision int64
+	if raw, supplied := ctx.GetQuery("revision"); supplied {
+		var err error
+		revision, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil || revision < 1 {
+			badRequest(ctx, errors.New("唛头版本号须为正整数"))
+			return
+		}
+	}
+	if err := changed(data.db.ExecContext(ctx.Request.Context(),
+		`DELETE FROM shipping_marks WHERE id=?1 AND (?2=0 OR revision=?2)`, id, revision)); err != nil {
+		shippingMarkWriteError(ctx, revision, err)
 		return
 	}
 	ctx.Status(http.StatusNoContent)
+}
+
+func shippingMarkWriteError(ctx *gin.Context, revision int64, err error) {
+	switch {
+	case revision > 0 && errors.Is(err, sql.ErrNoRows):
+		ctx.JSON(http.StatusConflict, gin.H{"error": "唛头已更新或删除，请核对最新配置", "field": "revision"})
+	case errors.Is(err, errDuplicateShippingMark):
+		ctx.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	default:
+		storageError(ctx, err)
+	}
 }
 
 func readJSON(ctx *gin.Context, target any) error {

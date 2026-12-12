@@ -832,8 +832,8 @@ func (data *store) saveShippingMark(ctx context.Context, item *shippingMark) err
 			item.Name, item.Text).Scan(&item.ID, &item.Revision)
 	} else {
 		err = data.db.QueryRowContext(ctx, `UPDATE shipping_marks SET name=?1, text=?2,
-			revision=revision+(name<>?1 OR text<>?2) WHERE id=?3 RETURNING revision`,
-			item.Name, item.Text, item.ID).Scan(&item.Revision)
+			revision=revision+(name<>?1 OR text<>?2) WHERE id=?3 AND (?4=0 OR revision=?4) RETURNING revision`,
+			item.Name, item.Text, item.ID, item.Revision).Scan(&item.Revision)
 	}
 	var constraint *sqlite.Error
 	if errors.As(err, &constraint) && constraint.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE {

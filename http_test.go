@@ -154,6 +154,60 @@ func TestWorkspaceSwitch(t *testing.T) {
 	}
 }
 
+func TestShippingMarkWriteRevision(t *testing.T) {
+	_, send := purchaseTestAPI(t)
+	const path = "/api/shipping-marks"
+	body := map[string]any{"name": "海运", "text": "MANILA"}
+	created := send("POST", path, body, http.StatusCreated)
+	var original shippingMark
+	if err := json.Unmarshal(created.Body.Bytes(), &original); err != nil || original.Revision < 1 {
+		t.Fatalf("expected a versioned mark: %s", created.Body)
+	}
+	markPath := path + "/" + strconv.FormatInt(original.ID, 10)
+	if duplicate := send("POST", path, body, http.StatusConflict); strings.Contains(duplicate.Body.String(), `"field":"revision"`) {
+		t.Fatalf("duplicate name reported as a stale edit: %s", duplicate.Body)
+	}
+	body["revision"] = original.Revision
+	send("POST", path, body, http.StatusBadRequest)
+	body["text"] = "  CEBU\nPH  "
+	updated := send("PUT", markPath, body, http.StatusOK)
+	var latest shippingMark
+	if err := json.Unmarshal(updated.Body.Bytes(), &latest); err != nil || latest.Revision <= original.Revision || latest.Text != body["text"] {
+		t.Fatalf("expected updated mark and revision: %s", updated.Body)
+	}
+	body["text"] = "旧窗口"
+	for _, conflict := range []*httptest.ResponseRecorder{
+		send("PUT", markPath, body, http.StatusConflict),
+		send("DELETE", markPath+"?revision="+strconv.FormatInt(original.Revision, 10), nil, http.StatusConflict),
+	} {
+		if !strings.Contains(conflict.Body.String(), `"field":"revision"`) {
+			t.Fatalf("expected a revision conflict: %s", conflict.Body)
+		}
+	}
+	delete(body, "revision")
+	send("PUT", markPath+"?revision="+strconv.FormatInt(original.Revision, 10), body, http.StatusBadRequest)
+	for _, invalid := range []any{nil, 0, -1, 1.5, "2"} {
+		body["revision"] = invalid
+		send("PUT", markPath, body, http.StatusBadRequest)
+	}
+	version := strconv.FormatInt(latest.Revision, 10)
+	staleBody := map[string]int64{"revision": original.Revision}
+	send("DELETE", markPath, staleBody, http.StatusBadRequest)
+	send("DELETE", markPath+"?revision="+version, staleBody, http.StatusBadRequest)
+	for _, invalid := range []string{"", "0", "-1", "1.5", "9223372036854775808", version + "&revision=" + version} {
+		send("DELETE", markPath+"?revision="+invalid, nil, http.StatusBadRequest)
+	}
+	var marks []shippingMark
+	if err := json.Unmarshal(send("GET", path, nil, http.StatusOK).Body.Bytes(), &marks); err != nil || len(marks) != 1 || marks[0] != latest {
+		t.Fatalf("rejected writes changed the latest mark: %+v, %v", marks, err)
+	}
+	send("DELETE", markPath+"?revision="+version, nil, http.StatusNoContent)
+	body["revision"] = latest.Revision
+	send("PUT", markPath, body, http.StatusConflict)
+	send("DELETE", markPath+"?revision="+version, nil, http.StatusConflict)
+	send("DELETE", markPath, nil, http.StatusNotFound)
+}
+
 func TestMarketFixedFeeUpdates(t *testing.T) {
 	data, err := openStore(filepath.Join(t.TempDir(), "legacy.sqlite"))
 	if err != nil {

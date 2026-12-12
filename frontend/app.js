@@ -531,6 +531,7 @@ async function loadShippingMarks() {
     for (const item of items) shippingMarkState.items.set(item.id, item);
     syncPurchaseMarks();
     renderShippingMarks();
+    return true;
   } catch (error) {
     if (!current()) return;
     alertMessage(status, error.message, "destructive");
@@ -1610,12 +1611,22 @@ function prepareProduct(item, draft) {
   }
 }
 
-function prepareShippingMark(item) {
+function showShippingMarkConflict(latest) {
+  byId("shipping-mark-conflict").hidden = !latest;
+  if (!latest) return;
+  byId("shipping-mark-latest-name").textContent = latest.name;
+  byId("shipping-mark-latest-text").textContent = latest.text.trim() ? latest.text : "（空白唛头）";
+  shippingMarkForm.querySelector(".dialog-body").scrollTop = 0;
+}
+
+function prepareShippingMark(item, draft) {
   shippingMarkState.editing = item || null;
   fillForm(shippingMarkForm, item || {}, ["name", "text"]);
   byId("shipping-mark-dialog-title").textContent = item ? "编辑唛头" : "添加唛头";
   byId("delete-shipping-mark").hidden = !item;
+  byId("save-shipping-mark").hidden = false;
   message(byId("shipping-mark-error"));
+  showShippingMarkConflict(item && draft && draft.revision !== item.revision ? item : null);
   return shippingMarkForm.elements.name;
 }
 
@@ -2224,7 +2235,7 @@ async function openDialog(dialog, prepare, item) {
   const focus = prepare(item, draft);
   restoreDraftFields(dialog, "[name]", draft?.fields);
   if (dialog === rateDialog) syncRateFields();
-  dialogDrafts.set(dialog, { key: workspaceDraftKey(formKey), dirty: false });
+  dialogDrafts.set(dialog, { key: workspaceDraftKey(formKey), dirty: false, revision: draft ? draft.revision : item?.revision });
   openFormDialog(dialog, focus);
   dialog.querySelector(".dialog-body").scrollTop = 0;
 }
@@ -2244,6 +2255,7 @@ function closeDialog(dialog, { discardDraft = false } = {}) {
     dialog.inert = false;
     closeFormDialog(dialog);
   };
+  if (draft?.discardIfUnchanged && !draft.dirty) discardDraft = true;
   if (!draft || (!discardDraft && !draft.dirty)) {
     close();
     return;
@@ -2251,6 +2263,7 @@ function closeDialog(dialog, { discardDraft = false } = {}) {
 
   const value = discardDraft ? undefined : { fields: readDraftFields(dialog, "[name]") };
   if (value && dialog === rateDialog) value.fields.autoSync = rateAutoSync;
+  if (value && dialog === shippingMarkDialog) value.revision = draft.revision;
   dialog.inert = true;
   draft.closing = saveDraft(draft.key, value)
     .then(() => unsavedDrafts.delete(draft.key))
@@ -2614,10 +2627,43 @@ marketForm.addEventListener("submit", (event) => {
   });
 });
 
+byId("load-latest-shipping-mark").addEventListener("click", async () => {
+  const item = shippingMarkState.editing;
+  if (!await confirmAction({
+    title: "载入最新内容？", description: "当前草稿中的名称和文本将被最新版本替换。", action: "替换草稿",
+  })) return;
+  if (!isFormDialogOpen(shippingMarkDialog) || item !== shippingMarkState.editing) return;
+  const draft = dialogDrafts.get(shippingMarkDialog);
+  draft.revision = item.revision;
+  draft.dirty = false;
+  draft.discardIfUnchanged = true;
+  prepareShippingMark(item).focus();
+});
+
 function mutateShippingMark(method, body) {
   const item = shippingMarkState.editing;
   submitForm(shippingMarkForm, byId("shipping-mark-error"), async () => {
-    const saved = await request(item ? `${shippingMarksPath}/${item.id}` : shippingMarksPath, { method, body });
+    let path = item ? `${shippingMarksPath}/${item.id}` : shippingMarksPath;
+    if (method === "DELETE") path += `?revision=${item.revision}`;
+    let saved;
+    try {
+      saved = await request(path, { method, body });
+    } catch (error) {
+      if (!item || error.status !== 409 || error.field !== "revision") throw error;
+      if (!await loadShippingMarks()) throw new Error("唛头已变更，读取最新配置失败，请重试。");
+      const latest = shippingMarkState.items.get(item.id);
+      if (!latest) {
+        showShippingMarkConflict(null);
+        byId("delete-shipping-mark").hidden = true;
+        byId("save-shipping-mark").hidden = true;
+        throw new Error("该唛头已在其他窗口删除。请复制需要保留的内容，关闭后可添加新唛头。");
+      }
+      shippingMarkState.editing = latest;
+      showShippingMarkConflict(latest);
+      message(byId("shipping-mark-error"), method === "DELETE" ? "唛头已更新，本次未删除。" : "唛头已更新，本次未保存。");
+      byId("shipping-mark-conflict").focus({ preventScroll: true });
+      return;
+    }
     if (workspace.hidden) return;
     shippingMarkState.sequence++;
     if (method === "DELETE") shippingMarkState.items.delete(item.id);
@@ -2631,15 +2677,21 @@ function mutateShippingMark(method, body) {
   }, method === "DELETE" ? byId("delete-shipping-mark") : undefined);
 }
 
-shippingMarkForm.addEventListener("submit", (event) => {
+shippingMarkForm.addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (byId("save-shipping-mark").hidden || shippingMarkForm.dataset.busy) return;
+  const item = shippingMarkState.editing;
+  if (item && dialogDrafts.get(shippingMarkDialog).revision !== item.revision && !await confirmAction({
+    title: "覆盖最新唛头？", description: `将用当前表单中的名称和文本替换「${item.name}」的最新内容。`, action: "确认覆盖",
+  })) return;
+  if (!isFormDialogOpen(shippingMarkDialog) || item !== shippingMarkState.editing) return;
   const { name, text } = shippingMarkForm.elements;
-  mutateShippingMark(shippingMarkState.editing ? "PUT" : "POST", { name: name.value, text: text.value });
+  mutateShippingMark(item ? "PUT" : "POST", { name: name.value, text: text.value, revision: item?.revision });
 });
 byId("delete-shipping-mark").addEventListener("click", async () => {
   const item = shippingMarkState.editing;
   if (!item || !await confirmAction({
-    title: "删除唛头？", description: `将删除「${item.name}」。此操作无法撤销。`, action: "删除唛头",
+    title: "删除唛头？", description: `将删除「${item.name}」及其本地草稿。此操作无法撤销。`, action: "删除唛头",
   })) return;
   if (isFormDialogOpen(shippingMarkDialog) && item === shippingMarkState.editing) mutateShippingMark("DELETE");
 });
