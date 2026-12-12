@@ -34,6 +34,8 @@ mountDialogForms(byId("form-dialogs"));
 const workspace = byId("workspace");
 createRoot(byId("notifications")).render(createElement(Toaster, {
   position: "bottom-right", theme: "light", richColors: true, containerAriaLabel: "操作通知",
+  className: "tw:max-w-[calc(100%-2rem)]",
+  toastOptions: { classNames: { success: "tw:ms-auto tw:max-w-full tw:max-[760px]:w-fit!" } },
 }));
 const navigation = mountWorkspaceNavigation(byId("workspace-navigation"), {
   onNavigate(event, view) {
