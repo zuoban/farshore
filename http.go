@@ -50,7 +50,17 @@ func newRouter(data *store, gate *access, rates *exchangeRates, mcpToken string,
 
 	private := api.Group("")
 	private.Use(gate.protect, func(ctx *gin.Context) {
-		if id, present := ctx.GetQuery("workspace"); present && id != data.workspaceID {
+		// URL.Query silently drops malformed pairs, including workspace and revision guards.
+		query, err := url.ParseQuery(ctx.Request.URL.RawQuery)
+		if err != nil {
+			ctx.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "查询参数格式有误"})
+			return
+		}
+		if len(query["workspace"]) > 1 {
+			ctx.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "查询参数 workspace 不能重复"})
+			return
+		}
+		if ids, present := query["workspace"]; present && ids[0] != data.workspaceID {
 			ctx.AbortWithStatusJSON(http.StatusPreconditionFailed, gin.H{"error": "工作台已切换数据库，请刷新页面后重试"})
 			return
 		}
@@ -62,9 +72,9 @@ func newRouter(data *store, gate *access, rates *exchangeRates, mcpToken string,
 	private.POST("/products/import", data.importProductArchive)
 	private.GET("/products/:id", data.getProduct)
 	private.PUT("/products/:id", data.writeProduct)
-	private.DELETE("/products/:id", data.deleteProduct)
+	private.DELETE("/products/:id", uniqueQueryParams("revision"), data.deleteProduct)
 	private.POST("/products/:id/copy", data.copyProduct)
-	private.GET("/products/:id/quotes", data.productQuotes)
+	private.GET("/products/:id/quotes", uniqueQueryParams("sku", "skuNumber", "revision"), data.productQuotes)
 	private.GET("/products/:id/quotes.csv", data.exportProductQuotes)
 	private.GET("/sku-label-qr", skuLabelQR)
 	private.POST("/order-profit", data.calculateOrderProfit)
@@ -91,6 +101,19 @@ func newRouter(data *store, gate *access, rates *exchangeRates, mcpToken string,
 	private.DELETE("/shipping-marks/:id", data.deleteShippingMark)
 	registerMCP(router, private, data, rates, mcpToken)
 	return router, nil
+}
+
+// Gin's scalar query helpers take the first value even when later values disagree.
+func uniqueQueryParams(names ...string) gin.HandlerFunc {
+	return func(ctx *gin.Context) {
+		for _, name := range names {
+			if len(ctx.QueryArray(name)) > 1 {
+				ctx.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "查询参数 " + name + " 不能重复"})
+				return
+			}
+		}
+		ctx.Next()
+	}
 }
 
 func requestHeaders(ctx *gin.Context) {

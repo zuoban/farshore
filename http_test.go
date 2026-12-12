@@ -139,6 +139,15 @@ func TestWorkspaceSwitch(t *testing.T) {
 	stale := "?workspace=" + first.workspaceID
 	send("POST", "categories"+stale, `{"name":"旧页面"}`, http.StatusPreconditionFailed)
 	send("GET", "images/1"+stale, "", http.StatusPreconditionFailed)
+	for _, query := range []string{
+		"?workspace=" + second.workspaceID + "&workspace=" + first.workspaceID,
+		stale + "&workspace=" + second.workspaceID,
+		"?workspace=" + second.workspaceID + "&%77orkspace=" + second.workspaceID,
+		"?workspace=%ZZ",
+		"?workspace=" + second.workspaceID + ";workspace=" + first.workspaceID,
+	} {
+		send("POST", "categories"+query, `{"name":"重复标识"}`, http.StatusBadRequest)
+	}
 	if got := send("GET", "categories?workspace="+second.workspaceID, "", http.StatusOK); got != "[]" {
 		t.Fatalf("a stale page modified the new database: %s", got)
 	}
@@ -196,6 +205,17 @@ func TestProductQuotesLegacyDuplicateCodes(t *testing.T) {
 	get("&skuNumber=bad"+revision, 400)
 	get("&skuNumber=3", 428)
 	get("&skuNumber=3&revision=0", 428)
+	for _, query := range []string{
+		"&sku=B", "&sku=A%2B1",
+		"&skuNumber=1&skuNumber=3" + revision,
+		"&skuNumber=3&skuNumber=" + revision,
+		revision + revision,
+		"&skuNumber=3" + revision + "&revision=999",
+		"&skuNumber=%ZZ" + revision,
+		"&revision=%",
+	} {
+		get(query, http.StatusBadRequest)
+	}
 	item.SKUs[0], item.SKUs[2] = item.SKUs[2], item.SKUs[0]
 	if err := data.saveProduct(t.Context(), &item, nil, nil); err != nil {
 		t.Fatal(err)
@@ -259,6 +279,7 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 		t.Fatal("workspace identity exposed before login")
 	}
 	send("GET", "/api/categories?workspace=other", "", nil, nil, 401)
+	send("GET", "/api/categories?workspace=%ZZ", "", nil, nil, 401)
 	session := send("POST", "/api/session", "application/json", strings.NewReader(`{"code":"test-code"}`), nil, 204)
 	cookie := session.Result().Cookies()[0]
 	if !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode {
@@ -392,8 +413,19 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	}
 	stale.Description = "旧表单的描述"
 	save("PUT", productPath, stale, http.StatusConflict)
-	send("DELETE", productPath+"?revision="+strconv.FormatInt(stale.Revision, 10), "", nil, cookie, http.StatusConflict)
+	currentRevision := strconv.FormatInt(item.Revision, 10)
+	oldRevision := strconv.FormatInt(stale.Revision, 10)
+	send("DELETE", productPath+"?revision="+oldRevision, "", nil, cookie, http.StatusConflict)
 	send("DELETE", productPath, "", nil, cookie, http.StatusPreconditionRequired)
+	for _, query := range []string{
+		currentRevision + "&revision=" + oldRevision,
+		oldRevision + "&revision=" + currentRevision,
+		currentRevision + "&revision=" + currentRevision,
+		currentRevision + "&revision=",
+		currentRevision + "&revision=%ZZ",
+	} {
+		send("DELETE", productPath+"?revision="+query, "", nil, cookie, http.StatusBadRequest)
+	}
 	detail := send("GET", productPath, "", nil, cookie, 200)
 	var latest product
 	if err := json.Unmarshal(detail.Body.Bytes(), &latest); err != nil || latest.Revision != stale.Revision+1 || latest.Description != "" {
@@ -570,7 +602,7 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	}
 	csvPath := productPath + "/quotes.csv"
 	version := strconv.FormatInt(displayed.Revision, 10)
-	for _, invalid := range []string{"", "0", "-1", "1.5", "9223372036854775808", version + "&revision=" + version} {
+	for _, invalid := range []string{"", "0", "-1", "1.5", "%ZZ", "9223372036854775808", version + "&revision=" + version} {
 		send("GET", csvPath+"?revision="+invalid, "", nil, cookie, http.StatusBadRequest)
 	}
 	checkExport := func(path, secondCost string) {
