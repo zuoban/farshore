@@ -919,9 +919,10 @@ function resetOrderProfit() {
 
 function showOrderProfit(result, currency) {
   const money = moneyFormats[2];
-  byId("profit-received").textContent = money.format(result.receivedCny);
-  byId("profit-cost").textContent = money.format(result.totalCostCny);
-  byId("profit-amount").textContent = money.format(result.profitCny);
+  const { display } = result;
+  byId("profit-received").textContent = money.format(display.receivedCny);
+  byId("profit-cost").textContent = money.format(display.totalCostCny);
+  byId("profit-amount").textContent = money.format(display.profitCny);
   byId("profit-total").classList.toggle("positive", result.profitCny > 0);
   byId("profit-total").classList.toggle("negative", result.profitCny < 0);
   const { source, stale } = result.rateInfo;
@@ -929,7 +930,7 @@ function showOrderProfit(result, currency) {
   byId("profit-rate-text").textContent =
     `1 ${currency} = ${numbers.format(result.exchangeRate)} CNY · ${quoteRateSources[source]}`;
   byId("profit-rate-warning").hidden = !stale;
-  result.items.forEach((amounts, index) => {
+  result.items.forEach(({ display: amounts }, index) => {
     const line = profitLines.children[index];
     line.querySelector("[data-profit-unit]").textContent = `${numbers.format(amounts.unitCostCny)} CNY`;
     line.querySelector("[data-profit-subtotal]").textContent = `${money.format(amounts.subtotalCny)} CNY`;

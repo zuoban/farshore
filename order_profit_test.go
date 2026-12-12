@@ -78,7 +78,7 @@ func TestOrderProfit(t *testing.T) {
 		}
 		if actual.ReceivedCNY != want.ReceivedCNY || actual.TotalCostCNY != want.TotalCostCNY ||
 			actual.ProfitCNY != want.ProfitCNY || actual.ExchangeRate != want.ExchangeRate ||
-			actual.RateInfo.Source != want.RateInfo.Source || !slices.Equal(actual.Items, want.Items) {
+			actual.RateInfo.Source != want.RateInfo.Source || actual.Display != want.Display || !slices.Equal(actual.Items, want.Items) {
 			t.Fatalf("got %+v, want %+v", actual, want)
 		}
 	}
@@ -89,12 +89,20 @@ func TestOrderProfit(t *testing.T) {
 	}
 	check(input, orderProfitResult{
 		ExchangeRate: 1, RateInfo: quoteRateInfo{Source: "fixed"}, TotalCostCNY: 87.05, ProfitCNY: -87.05,
-		Items: []orderProfitLine{{25, 50}, {12.35, 37.05}},
+		Display: orderProfitDisplay{"0.00", "87.05", "-87.05"},
+		Items: []orderProfitLine{
+			{25, 50, orderProfitLineDisplay{"25.00000000", "50.00"}},
+			{12.35, 37.05, orderProfitLineDisplay{"12.35000000", "37.05"}},
+		},
 	})
 	input.Currency, input.Received, input.MarketID, input.ExtraCostCNY = "USD", new(30.0), profile.ID, 4.95
 	check(input, orderProfitResult{
 		ExchangeRate: 7, RateInfo: quoteRateInfo{Source: "manual"}, ReceivedCNY: 210, TotalCostCNY: 144, ProfitCNY: 66,
-		Items: []orderProfitLine{{30, 60}, {26.35, 79.05}},
+		Display: orderProfitDisplay{"210.00", "144.00", "66.00"},
+		Items: []orderProfitLine{
+			{30, 60, orderProfitLineDisplay{"30.00000000", "60.00"}},
+			{26.35, 79.05, orderProfitLineDisplay{"26.35000000", "79.05"}},
+		},
 	})
 
 	// Repeated SKU lines keep their own quantities and the submitted order.
@@ -104,7 +112,13 @@ func TestOrderProfit(t *testing.T) {
 	}
 	check(mixed, orderProfitResult{
 		ExchangeRate: 7, RateInfo: quoteRateInfo{Source: "manual"}, ReceivedCNY: 210, TotalCostCNY: 201, ProfitCNY: 9,
-		Items: []orderProfitLine{{26.35, 26.35}, {19, 57}, {30, 60}, {26.35, 52.7}},
+		Display: orderProfitDisplay{"210.00", "201.00", "9.00"},
+		Items: []orderProfitLine{
+			{26.35, 26.35, orderProfitLineDisplay{"26.35000000", "26.35"}},
+			{19, 57, orderProfitLineDisplay{"19.00000000", "57.00"}},
+			{30, 60, orderProfitLineDisplay{"30.00000000", "60.00"}},
+			{26.35, 52.7, orderProfitLineDisplay{"26.35000000", "52.70"}},
+		},
 	})
 	mixed.Items[1].ProductID = second.ID
 	if response := sendProfit(mixed, http.StatusBadRequest); !strings.Contains(response.Body.String(), "第 2 行") {
@@ -122,7 +136,11 @@ func TestOrderProfit(t *testing.T) {
 	}
 	check(input, orderProfitResult{
 		ExchangeRate: 7, RateInfo: quoteRateInfo{Source: "manual"}, ReceivedCNY: 210, TotalCostCNY: 138, ProfitCNY: 72,
-		Items: []orderProfitLine{{27, 54}, {26.35, 79.05}},
+		Display: orderProfitDisplay{"210.00", "138.00", "72.00"},
+		Items: []orderProfitLine{
+			{27, 54, orderProfitLineDisplay{"27.00000000", "54.00"}},
+			{26.35, 79.05, orderProfitLineDisplay{"26.35000000", "79.05"}},
+		},
 	})
 
 	input.Received = nil
@@ -138,4 +156,38 @@ func TestOrderProfit(t *testing.T) {
 	if response := sendProfit(input, http.StatusBadRequest); !strings.Contains(response.Body.String(), "第 2 行") {
 		t.Fatalf("expected the missing SKU line to be identified: %s", response.Body)
 	}
+
+	// Rounding each line first would double the cost. The converted receipt loses half a cent in float64.
+	item := product{Name: "封口贴", Logistics: defaults, SKUs: []sku{{Code: "S", Name: "小号", Cost: 0.005}}}
+	if err := data.saveProduct(t.Context(), &item, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := data.saveExchangeRate(t.Context(), &exchangeRate{Currency: "XTS", ManualRate: new(1_000_000.5)}); err != nil {
+		t.Fatal(err)
+	}
+	check(orderProfitInput{
+		Currency: "XTS", Received: new(100_000_000.01), Items: []orderProfitItem{{item.ID, "S", 1}, {item.ID, "S", 1}},
+	}, orderProfitResult{
+		ExchangeRate: 1_000_000.5, RateInfo: quoteRateInfo{Source: "manual"},
+		ReceivedCNY: 100_000_050_010_000, TotalCostCNY: 0.01, ProfitCNY: 100_000_050_010_000,
+		Display: orderProfitDisplay{"100000050010000.01", "0.01", "100000050010000.00"},
+		Items: []orderProfitLine{
+			{0.005, 0.005, orderProfitLineDisplay{"0.00500000", "0.01"}},
+			{0.005, 0.005, orderProfitLineDisplay{"0.00500000", "0.01"}},
+		},
+	})
+
+	large := market{Name: "中国", Platform: "商城", Currency: "CNY", FreightRate: new(0.0), FixedFee: 1e16}
+	if err := data.saveMarket(t.Context(), &large); err != nil {
+		t.Fatal(err)
+	}
+	check(orderProfitInput{
+		Currency: "CNY", Received: new(0.0), MarketID: large.ID, Items: []orderProfitItem{{item.ID, "S", 3}},
+	}, orderProfitResult{
+		ExchangeRate: 1, RateInfo: quoteRateInfo{Source: "fixed"}, TotalCostCNY: 3e16, ProfitCNY: -3e16,
+		Display: orderProfitDisplay{"0.00", "30000000000000000.02", "-30000000000000000.02"},
+		Items: []orderProfitLine{
+			{1e16, 3e16, orderProfitLineDisplay{"10000000000000000.00500000", "30000000000000000.02"}},
+		},
+	})
 }

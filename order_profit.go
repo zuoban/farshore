@@ -34,6 +34,13 @@ type orderProfitItem struct {
 type orderProfitLine struct {
 	UnitCostCNY float64 `json:"unitCostCny"`
 	SubtotalCNY float64 `json:"subtotalCny"`
+
+	Display orderProfitLineDisplay `json:"display"`
+}
+
+type orderProfitLineDisplay struct {
+	UnitCostCNY string `json:"unitCostCny"`
+	SubtotalCNY string `json:"subtotalCny"`
 }
 
 type orderProfitResult struct {
@@ -43,6 +50,14 @@ type orderProfitResult struct {
 	TotalCostCNY float64           `json:"totalCostCny"`
 	ProfitCNY    float64           `json:"profitCny"`
 	Items        []orderProfitLine `json:"items"`
+
+	Display orderProfitDisplay `json:"display"`
+}
+
+type orderProfitDisplay struct {
+	ReceivedCNY  string `json:"receivedCny"`
+	TotalCostCNY string `json:"totalCostCny"`
+	ProfitCNY    string `json:"profitCny"`
 }
 
 func (input orderProfitInput) validate() error {
@@ -146,14 +161,27 @@ func (data *store) orderProfit(ctx context.Context, input orderProfitInput) (ord
 		}
 		subtotal := new(big.Rat).Mul(unitCost, big.NewRat(int64(input.Items[index].Quantity), 1))
 		totalCost.Add(totalCost, subtotal)
-		result.Items = append(result.Items, orderProfitLine{floatValue(unitCost), floatValue(subtotal)})
+		result.Items = append(result.Items, orderProfitLine{
+			UnitCostCNY: floatValue(unitCost),
+			SubtotalCNY: floatValue(subtotal),
+			Display: orderProfitLineDisplay{
+				UnitCostCNY: unitCost.FloatString(8),
+				SubtotalCNY: subtotal.FloatString(2),
+			},
+		})
 		return nil
 	})
 	if err != nil {
 		return orderProfitResult{}, err
 	}
+	profit := new(big.Rat).Sub(received, totalCost)
 	result.TotalCostCNY = floatValue(totalCost)
-	result.ProfitCNY = floatValue(new(big.Rat).Sub(received, totalCost))
+	result.ProfitCNY = floatValue(profit)
+	result.Display = orderProfitDisplay{
+		ReceivedCNY:  received.FloatString(2),
+		TotalCostCNY: totalCost.FloatString(2),
+		ProfitCNY:    profit.FloatString(2),
+	}
 	return result, tx.Commit()
 }
 
