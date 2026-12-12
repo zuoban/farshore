@@ -1,5 +1,6 @@
 import { ArrowRightIcon, PackageIcon, SearchIcon } from "lucide-react";
-import React, { useId, useRef, useState } from "react";
+import React, { useId, useLayoutEffect, useRef, useState } from "react";
+import { StatusAlert } from "./components/ui/alert.jsx";
 import { Button } from "./components/ui/button.jsx";
 import { Card } from "./components/ui/card.jsx";
 import { Checkbox } from "./components/ui/checkbox.jsx";
@@ -138,11 +139,15 @@ function CatalogEmpty({ query, clearSearch }) {
   );
 }
 
-export function Catalog({ products, categories, imageURL, marketCount, selection, archiveAction, onSelect, onClearSelection, onExport, onCopy, onQuote }) {
+export function Catalog({ products, categories, imageURL, marketCount, selection, archiveAction, exportError, onSelect, onClearSelection, onExport, onCopy, onQuote }) {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
   const searchField = useRef(null);
   const pageCheckbox = useRef(null);
+  const exportAlert = useRef(null);
+  useLayoutEffect(() => {
+    if (exportError) exportAlert.current.scrollIntoView({ block: "nearest" });
+  }, [exportError]);
   const query = search.trim().toLowerCase();
   const entries = catalogEntries(products, categories, query);
   const pageCount = Math.ceil(entries.length / pageSize);
@@ -175,7 +180,7 @@ export function Catalog({ products, categories, imageURL, marketCount, selection
           </InputGroup>
         </div>
         {(visible.length > 0 || selection.size > 0) && (
-          <div className="surface-bar archive-bar">
+          <div className="surface-bar archive-bar" data-pinned={selection.size > 0 || undefined}>
             <FieldLabel className="product-check" htmlFor="archive-select-page">
               <Checkbox id="archive-select-page" disabled={!visible.length} checked={allChecked} ref={pageCheckbox}
                 onCheckedChange={(checked) => onSelect(visible.map(({ product }) => product.id), checked)} />全选本页
@@ -189,11 +194,18 @@ export function Catalog({ products, categories, imageURL, marketCount, selection
               )}
               <Button type="button" variant="outline" busyIndicator busyLabel="正在导出…"
                 disabled={!selection.size || Boolean(archiveAction)}
+                aria-describedby={exportError ? "product-export-error" : undefined}
                 aria-busy={archiveAction === "export" || undefined} onClick={() => onExport()}>
                 {selection.size ? `导出所选 ZIP（${selection.size}）` : "导出所选 ZIP"}
               </Button>
             </div>
           </div>
+        )}
+        {exportError && (
+          <StatusAlert id="product-export-error" ref={exportAlert} role="alert" variant="destructive"
+            className="tw:mx-4 tw:my-3 tw:w-auto tw:scroll-mb-3">
+            {exportError}
+          </StatusAlert>
         )}
         {visible.length ? (
           <Table role="table" containerProps={{ className: "table-wrap", role: "region", "aria-labelledby": "product-list-title", tabIndex: 0 }}>

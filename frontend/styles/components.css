@@ -184,6 +184,15 @@ td.numeric, td.row-actions, td time { @apply tw:whitespace-nowrap; }
 
 .archive-bar { @apply tw:min-h-0 tw:flex-wrap tw:py-1 tw:border-t tw:border-t-line; }
 
+.archive-bar[data-pinned] {
+  @apply tw:sticky tw:z-1 tw:bg-card tw:border-b tw:border-b-line;
+  top: var(--workspace-tabs-height);
+}
+
+/* Leave room for both rows of the selection bar on narrow screens. */
+#product-export-error,
+.archive-bar[data-pinned] ~ .table-wrap :is(button, a, select) { @apply tw:scroll-mt-28; }
+
 .catalog-match {
   @apply tw:inline-grid tw:gap-1 tw:max-w-[15rem] tw:text-start tw:whitespace-normal tw:wrap-anywhere;
 }

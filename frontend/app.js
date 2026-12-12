@@ -49,7 +49,11 @@ const navigation = mountWorkspaceNavigation(byId("workspace-navigation"), {
 });
 const tabLabels = new Map(navigationItems.map((item) => [item.view, item]));
 const workspaceTabs = new Map();
-const tabsRoot = createRoot(byId("workspace-tabs"));
+const workspaceTabsElement = byId("workspace-tabs");
+const tabsRoot = createRoot(workspaceTabsElement);
+new ResizeObserver(([entry]) => {
+  byId("catalog").style.setProperty("--workspace-tabs-height", `${entry.borderBoxSize[0].blockSize}px`);
+}).observe(workspaceTabsElement, { box: "border-box" });
 const categoriesRoot = createRoot(byId("category-list"));
 const marketTableRoot = createRoot(byId("market-table"));
 const rateTableRoot = createRoot(byId("rate-table"));
@@ -109,11 +113,13 @@ let profitRequest = 0;
 const maxProductImageBytes = 48 * 1024 * 1024;
 const uploadUnits = 1024 * 1024;
 const archiveSelection = new Set();
+const productExportToast = "product-export";
 const productImportDialog = byId("product-import-dialog");
 const productImportForm = byId("product-import-form");
 const importConflictRoot = createRoot(byId("import-conflict-options"));
 let importConflictVersion = 0;
 let archiveAction = "";
+let productExportError = "";
 let catalogRoot;
 const views = new Set(["products", "product-editor", "sku-labels", "categories", "pricing", "order-profit", "purchase-orders", "purchase-editor", "markets", "rates", "shipping-mark", "mcp"]);
 const skuLabelSelection = byId("sku-label-selection");
@@ -441,6 +447,7 @@ function navigate(focusHeading = false) {
 
 function setProducts(products) {
   state.products = products;
+  productExportError = "";
   purchaseState.catalogDirty = true;
 }
 
@@ -634,7 +641,9 @@ function renderProducts() {
     marketCount: state.markets.length,
     selection: new Set(archiveSelection),
     archiveAction,
+    exportError: productExportError,
     onSelect(ids, checked) {
+      productExportError = "";
       for (const id of ids) {
         if (checked) archiveSelection.add(id);
         else archiveSelection.delete(id);
@@ -642,6 +651,7 @@ function renderProducts() {
       renderProducts();
     },
     onClearSelection() {
+      productExportError = "";
       archiveSelection.clear();
       renderProducts();
     },
@@ -657,7 +667,11 @@ function renderProducts() {
 
 async function transferProducts(archive) {
   if (archiveAction || (!archive && !archiveSelection.size)) return;
+  const ids = archive ? null : [...archiveSelection];
   archiveAction = archive ? "import" : "export";
+  productExportError = "";
+  toast.dismiss(productExportToast);
+  notice();
   renderProducts();
   try {
     if (archive) {
@@ -666,14 +680,23 @@ async function transferProducts(archive) {
       notice(`导入完成：新增 ${created} 个，覆盖 ${overwritten} 个，跳过 ${skipped} 个。`);
       if (imported) await refreshProducts(imported);
     } else {
-      const ids = [...archiveSelection];
       const blob = await request("/products/export", { method: "POST", body: { ids } }, "blob");
       if (workspace.hidden) return;
       downloadBlob(blob, `farshore-products-${ids.length}.zip`);
-      notice(`已生成包含 ${ids.length} 个商品的 ZIP，可在另一台设备的「商品档案」中导入。`);
+      toast.success(`已生成包含 ${ids.length} 个商品的 ZIP，可在另一台设备的「商品档案」中导入。`, { id: productExportToast });
     }
   } catch (error) {
-    if (!workspace.hidden) notice(error.message, true);
+    if (workspace.hidden) return;
+    if (archive) {
+      notice(error.message, true);
+      return;
+    }
+    const message = error.status ? error.message : "导出失败，请检查网络连接后重试。";
+    if (state.view === "products" && ids.length === archiveSelection.size && ids.every((id) => archiveSelection.has(id))) {
+      productExportError = message;
+    } else {
+      toast.error(message, { id: productExportToast });
+    }
   } finally {
     archiveAction = "";
     renderProducts();

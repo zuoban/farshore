@@ -73,6 +73,7 @@
   h1 { @apply tw:text-[28px]; }
   .surface-bar { @apply tw:gap-2 tw:px-4; }
   .surface-bar:not(.archive-bar) { @apply tw:py-2; }
+  .archive-bar .table-actions [data-slot="button"] { @apply tw:px-2; }
   .metrics > div { @apply tw:p-3; }
   .metrics dd { @apply tw:text-[24px]; }
   .catalog-metrics { @apply tw:mb-4; }
