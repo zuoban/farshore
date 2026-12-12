@@ -443,18 +443,32 @@ func (data *store) writeMarket(ctx *gin.Context) {
 	if !ok {
 		return
 	}
-	var profile market
-	if err := readJSON(ctx, &profile); err != nil {
+	var input struct {
+		market
+		FixedFee *float64 `json:"fixedFee"`
+	}
+	if err := readJSON(ctx, &input); err != nil {
 		badRequest(ctx, err)
 		return
 	}
+	// Until conversion, GET exposes zero instead of the original foreign-currency fee.
+	if input.FixedFeePending {
+		badRequest(ctx, errors.New("请重新读取固定成本的折算结果，或移除 fixedFeePending 并在 fixedFee 中填写人民币金额"))
+		return
+	}
+	profile := &input.market
 	profile.ID = id
-	profile.FixedFeePending = false
+	if input.FixedFee != nil {
+		profile.FixedFee = *input.FixedFee
+	} else if id != 0 {
+		badRequest(ctx, errors.New("更新市场平台时请填写单件固定成本（fixedFee，CNY），无固定成本请填 0"))
+		return
+	}
 	if err := profile.validate(); err != nil {
 		badRequest(ctx, err)
 		return
 	}
-	if err := data.saveMarket(ctx.Request.Context(), &profile); err != nil {
+	if err := data.saveMarket(ctx.Request.Context(), profile); err != nil {
 		if errors.Is(err, errMissingExchangeRate) {
 			badRequest(ctx, err)
 		} else {

@@ -154,6 +154,68 @@ func TestWorkspaceSwitch(t *testing.T) {
 	}
 }
 
+func TestMarketFixedFeeUpdates(t *testing.T) {
+	data, err := openStore(filepath.Join(t.TempDir(), "legacy.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { data.db.Close() })
+	if _, err := data.db.Exec(`
+		INSERT INTO exchange_rates(currency, auto_sync) VALUES ('USD', 1);
+		INSERT INTO markets(id, name, platform, currency, freight_rate, fee_percent, fixed_fee, fixed_fee_pending, margin, decimals) VALUES
+			(1, '美国', 'A', 'USD', 0, 0, 1.25, 1, 0, 2),
+			(2, '美国', 'B', 'USD', 0, 0, 2.50, 1, 0, 2);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	router, err := newRouter(data, newAccess("", false), &exchangeRates{data: data}, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(method, path, body string, status int) []byte {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, req)
+		if response.Code != status {
+			t.Fatalf("%s %s: got %d, want %d: %s", method, path, response.Code, status, response.Body)
+		}
+		return response.Body.Bytes()
+	}
+
+	readMarketA := func() string {
+		t.Helper()
+		var profiles []json.RawMessage
+		if err := json.Unmarshal(send("GET", "/api/markets", "", 200), &profiles); err != nil || len(profiles) != 2 {
+			t.Fatalf("unexpected markets: %s, %v", profiles, err)
+		}
+		return string(profiles[0])
+	}
+
+	// A round trip through GET must not replace the original USD fee with zero CNY.
+	pending := readMarketA()
+	send("PUT", "/api/markets/1", pending, 400)
+	send("POST", "/api/markets", pending, 400)
+	send("PUT", "/api/markets/1", `{"name":"美国","platform":"A","currency":"CNY","freightRate":0}`, 400)
+	send("PUT", "/api/markets/2", `{"name":"美国","platform":"B","currency":"USD","freightRate":0,"fixedFee":0,"decimals":2}`, 200)
+	send("PUT", "/api/exchange-rates/USD", `{"manualRate":7}`, 200)
+
+	// Neither an incomplete update nor a stale copy may erase the converted fee.
+	for _, field := range []string{"", `,"fixedFee":null`} {
+		send("PUT", "/api/markets/1", `{"name":"不应保存","platform":"A","currency":"USD","freightRate":0`+field+`}`, 400)
+	}
+	send("PUT", "/api/markets/1", pending, 400)
+	send("PUT", "/api/markets/1", readMarketA(), 200)
+	send("POST", "/api/markets", `{"name":"美国","platform":"C","currency":"USD","freightRate":0}`, 201)
+	var saved []market
+	if err := json.Unmarshal(send("GET", "/api/markets", "", 200), &saved); err != nil || len(saved) != 3 ||
+		saved[0].Name != "美国" || saved[0].FixedFeePending || saved[0].FixedFee != 8.75 ||
+		saved[1].FixedFeePending || saved[1].FixedFee != 0 || saved[2].FixedFee != 0 {
+		t.Fatalf("expected the converted fee, explicit zero and default zero: %+v, %v", saved, err)
+	}
+}
+
 func TestProductQuotesLegacyDuplicateCodes(t *testing.T) {
 	data, err := openStore(filepath.Join(t.TempDir(), "catalog.sqlite"))
 	if err != nil {

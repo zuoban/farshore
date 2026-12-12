@@ -252,4 +252,8 @@ quote_sku {"productId":123,"skuCode":"BOX-S","revision":8}
 
 旧版以市场币种保存的单件固定成本会按升级时的生效汇率折算为人民币。尚无汇率时，等到首次获得可用汇率再折算，也可直接编辑平台并填写人民币金额。
 
+通过 `PUT /api/markets/:id` 更新平台时，须用 `fixedFee` 提交人民币单件固定成本。无固定成本请填 `0`，省略或传 `null` 会返回 `400`。通过 `POST /api/markets` 新建平台时，省略该字段仍默认为 `0`。
+
+若 `GET /api/markets` 返回 `fixedFeePending: true`，`fixedFee` 中的 `0` 是待折算的占位值。带有 `fixedFeePending: true` 的新建或更新请求会返回 `400`。请在折算完成后重新读取，或移除该标记并明确填写人民币金额。
+
 旧市场汇率按币种迁入「汇率」并开启自动同步。同币种有多个平台时，取最早创建的平台的手填值作为备用汇率。各平台原先的手填值和同步开关保存在 `legacy_market_exchange_rates` 表中。
