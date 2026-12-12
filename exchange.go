@@ -16,9 +16,10 @@ import (
 )
 
 const (
-	publicExchangeURL      = "https://api.coinbase.com/v2/exchange-rates?currency=CNY"
-	exchangeSyncInterval   = 10 * time.Minute
-	defaultQuoteRateMaxAge = 30 * time.Minute
+	publicExchangeURL       = "https://api.coinbase.com/v2/exchange-rates?currency=CNY"
+	exchangeSyncInterval    = 10 * time.Minute
+	defaultQuoteRateMaxAge  = 30 * time.Minute
+	maxExchangeResponseSize = 1 << 20
 )
 
 var (
@@ -138,9 +139,15 @@ func (service *exchangeRates) fetch(ctx context.Context) (map[string]float64, er
 			Rates    map[string]any `json:"rates"`
 		} `json:"data"`
 	}
-	decoder := json.NewDecoder(io.LimitReader(response.Body, 1<<20))
+	decoder := json.NewDecoder(http.MaxBytesReader(nil, response.Body, maxExchangeResponseSize))
 	decoder.UseNumber() // Keep unquoted rates exact until after inversion.
 	if err := decoder.Decode(&payload); err != nil {
+		return nil, err
+	}
+	// The first value can end before a size limit, a second document or a late read error.
+	if _, err := decoder.Token(); err == nil {
+		return nil, errors.New("unexpected data after exchange rate response")
+	} else if err != io.EOF {
 		return nil, err
 	}
 	if payload.Data.Currency != "CNY" {
