@@ -20,9 +20,17 @@ func TestQuoteRoundsUpAtCurrencyPrecision(t *testing.T) {
 		t.Fatalf("unexpected discounted quote: %+v", result)
 	}
 
-	profile = market{ExchangeRate: new(1.0), FreightRate: new(0.0), FeePercent: 49.99, Margin: 50, Decimals: 2}
+	profile = market{Name: "中国", Platform: "商城", Currency: "CNY", ExchangeRate: new(1.0), FreightRate: new(0.0), FeePercent: 49.99, Margin: 50, Decimals: 2}
+	if err := profile.validate(); err != nil {
+		t.Fatalf("49.99%% fee plus 50%% margin should be accepted: %v", err)
+	}
 	if result := calculateQuote(0.001234, 20, volume, profile).Amounts; result == nil || result.Price != 12.34 {
 		t.Fatalf("unexpected quote for a price on an exact cent: %+v", result)
+	}
+	overLimit := profile
+	overLimit.FeePercent = 49.990001
+	if err := overLimit.validate(); err == nil {
+		t.Fatal("accepted a fee and margin above 99.99%")
 	}
 	profile.FreightRate = nil
 	if result := calculateQuote(0.001234, 20, volume, profile); result.Amounts != nil {

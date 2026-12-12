@@ -184,10 +184,16 @@ func (profile *market) validatePricing(requireFreight bool) error {
 		return errors.New("平台折扣须在 0% 到 99.99% 之间")
 	}
 	if !between(profile.FeePercent, 0, 99.99) || !between(profile.Margin, 0, 99.99) ||
-		profile.FeePercent+profile.Margin > 99.99 {
+		profile.feeAndMarginPercent().Cmp(decimal(99.99)) > 0 {
 		return errors.New("平台费率和目标利润率须为非负数，合计最多 99.99%")
 	}
 	return nil
+}
+
+// Use the same decimal sum for validation and pricing, including at the 99.99% limit.
+func (profile market) feeAndMarginPercent() *big.Rat {
+	total := decimal(profile.FeePercent)
+	return total.Add(total, decimal(profile.Margin))
 }
 
 type quote struct {
@@ -228,8 +234,7 @@ func calculateQuote(cost float64, unitsPerCarton int, volume *big.Rat, profile m
 	landed.Add(landed, decimal(profile.FixedFee))
 	total := new(big.Rat).Quo(landed, decimal(*profile.ExchangeRate))
 	hundred := big.NewRat(100, 1)
-	availablePercent := new(big.Rat).Sub(hundred, decimal(profile.FeePercent))
-	availablePercent.Sub(availablePercent, decimal(profile.Margin))
+	availablePercent := new(big.Rat).Sub(hundred, profile.feeAndMarginPercent())
 	unrounded := new(big.Rat).Mul(total, hundred)
 	unrounded.Quo(unrounded, availablePercent)
 	scale := big.NewInt(int64(math.Pow10(profile.Decimals)))
