@@ -342,4 +342,41 @@ func TestProductArchiveTransfer(t *testing.T) {
 	if got := unchanged(raw, "skip", http.StatusOK); got != (archiveImportResult{Skipped: 2}) {
 		t.Fatalf("ambiguous local names should be safe to skip: %+v", got)
 	}
+
+	// Repeated copies must survive a transfer even under the default skip policy.
+	copyID := func(sourceID int64, wantName string) int64 {
+		t.Helper()
+		res := post(exporter, fmt.Sprintf("%d/copy", sourceID), "", nil, http.StatusCreated)
+		var copied product
+		if err := json.Unmarshal(res.Body.Bytes(), &copied); err != nil || copied.Name != wantName {
+			t.Fatalf("copy of %d: got %q, want %q, err=%v", sourceID, copied.Name, wantName, err)
+		}
+		return copied.ID
+	}
+	first := copyID(selected.ID, "收纳盒（副本）")
+	second := copyID(selected.ID, "收纳盒（副本 2）")
+	if got := importZIP(exportPair(first, second), "", http.StatusCreated); got != (archiveImportResult{Created: 2, Imported: 2}) {
+		t.Fatalf("lost a copy during transfer: %+v", got)
+	}
+
+	uncategorized := makeItem(selected.Name, 0)
+	reserved := makeItem("收纳盒（副本 3）", 0)
+	prefix := strings.Repeat("箱", 116)
+	blue := makeItem(prefix+"蓝色大号", shared)
+	red := makeItem(prefix+"红色大号", shared)
+	for _, item := range []*product{&uncategorized, &reserved, &blue, &red} {
+		if err := source.saveProduct(ctx, item, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	copyID(uncategorized.ID, "收纳盒（副本）")
+	copyID(uncategorized.ID, "收纳盒（副本 2）")
+	copyID(uncategorized.ID, "收纳盒（副本 4）")
+
+	// Different source names can collide once the suffix displaces their last characters.
+	copyID(blue.ID, prefix+"（副本）")
+	for n := 2; n <= 9; n++ {
+		copyID(red.ID, strings.Repeat("箱", 114)+fmt.Sprintf("（副本 %d）", n))
+	}
+	copyID(red.ID, strings.Repeat("箱", 113)+"（副本 10）")
 }

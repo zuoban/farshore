@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"modernc.org/sqlite"
@@ -592,13 +593,36 @@ func (data *store) duplicateProduct(ctx context.Context, sourceID int64) (produc
 	}
 	item := items[0]
 	item.ID = 0
-	const suffix = "（副本）"
-	name := []rune(item.Name)
-	item.Name = string(name[:min(len(name), 120-len([]rune(suffix)))]) + suffix
+	item.Name, err = productCopyName(ctx, tx, item.Name, item.CategoryID)
+	if err != nil {
+		return product{}, err
+	}
 	if err := writeProduct(ctx, tx, &item, productImageChanges{sourceID: sourceID}); err != nil {
 		return product{}, err
 	}
 	return item, tx.Commit()
+}
+
+// ZIP imports match by category and name. An uncategorized product has a NULL category_id.
+func productCopyName(ctx context.Context, tx *sql.Tx, name string, categoryID int64) (string, error) {
+	base := []rune(name)
+	for n := 1; ; n++ {
+		suffix := "（副本）"
+		if n > 1 {
+			suffix = "（副本 " + strconv.Itoa(n) + "）"
+		}
+		limit := maxProductNameLen - len([]rune(suffix))
+		candidate := string(base[:min(len(base), limit)]) + suffix
+		var taken bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+			SELECT 1 FROM products WHERE name=? AND category_id IS NULLIF(?, 0)
+		)`, candidate, categoryID).Scan(&taken); err != nil {
+			return "", err
+		}
+		if !taken {
+			return candidate, nil
+		}
+	}
 }
 
 func writeProduct(ctx context.Context, tx *sql.Tx, item *product, images productImageChanges) error {
