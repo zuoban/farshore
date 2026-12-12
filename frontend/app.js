@@ -134,7 +134,7 @@ const purchasePagesRoot = createRoot(purchasePages);
 const purchaseListPath = "/purchase-orders";
 const purchasesPerPage = 50;
 const maxPurchaseLines = 100;
-const purchaseState = { listRequest: 0, editorRequest: 0, offset: 0, filters: "", order: null };
+const purchaseState = { listRequest: 0, editorRequest: 0, offset: 0, filters: "", order: null, catalogDirty: false };
 const purchaseSkuDialog = byId("purchase-sku-dialog");
 const purchaseSkuRoot = createRoot(byId("purchase-sku-picker"));
 const rateAutoSyncRoot = createRoot(byId("rate-auto-sync"));
@@ -270,7 +270,7 @@ async function showLogin() {
   Object.assign(mcpState, { source: "", token: "", pendingMethod: "", failed: false, sequence: mcpState.sequence + 1 });
   byId("mcp-token").type = "password";
   renderMCP();
-  state.products = [];
+  setProducts([]);
   state.categories = [];
   state.markets = [];
   state.rates = [];
@@ -306,7 +306,7 @@ async function start() {
   const [products, categories, markets, rates] = await Promise.all([
     request("/products?summary=1"), request("/categories"), request("/markets"), request("/exchange-rates"),
   ]);
-  state.products = products;
+  setProducts(products);
   state.categories = categories.sort(categorySort);
   state.markets = markets;
   state.rates = rates;
@@ -421,6 +421,11 @@ function navigate(focusHeading = false) {
   if (state.view === "mcp") updateMCP();
 }
 
+function setProducts(products) {
+  state.products = products;
+  purchaseState.catalogDirty = true;
+}
+
 async function refreshProducts(imported = 0) {
   await productMutation;
   const sequence = ++state.productRequest;
@@ -439,10 +444,9 @@ async function refreshProducts(imported = 0) {
       for (const { id } of products) missing.delete(id);
       for (const id of missing) archiveSelection.delete(id);
     }
-    state.products = products;
+    setProducts(products);
     if (state.view === "order-profit") clearOrderProfitResult();
-    if (["products", "pricing", "order-profit"].includes(state.view)) render();
-    if (state.view === "purchase-editor" && !purchaseForm.hidden) updatePurchaseCatalog();
+    if (["products", "pricing", "order-profit", "purchase-editor"].includes(state.view)) render();
   } catch (error) {
     if (sequence === state.productRequest && !workspace.hidden) {
       notice(imported ? `已导入 ${imported} 个商品，但列表刷新失败，请刷新页面查看。` : error.message, true);
@@ -456,6 +460,7 @@ function render() {
   if (state.view === "markets") renderMarkets();
   if (state.view === "pricing") renderPricing();
   if (state.view === "order-profit") renderOrderProfit();
+  if (state.view === "purchase-editor" && !purchaseForm.hidden && purchaseState.catalogDirty) updatePurchaseCatalog();
   if (state.view === "rates") renderRates();
 }
 
@@ -993,7 +998,7 @@ async function openPurchaseEditor(key) {
     purchaseForm.elements.date.value = item?.date || localPurchaseDate();
     fillForm(purchaseForm, item || {}, ["supplier", "notes"]);
     purchaseLines.append(...createPurchaseLines(item?.lines || []));
-    updatePurchaseLineControls();
+    updatePurchaseCatalog();
     purchaseForm.hidden = false;
     alertMessage(status);
   } catch (error) {
@@ -1103,12 +1108,10 @@ function groupPurchaseLineRows(rows) {
 }
 
 function updatePurchaseCatalog() {
-  const rows = purchaseLineRows();
-  for (const line of rows) {
-    if (!line.dataset.number) renderLineCatalog(line);
-  }
+  for (const catalog of purchaseLines.querySelectorAll(".purchase-catalog")) renderLineCatalog(catalog);
   updatePurchaseLineControls();
   if (isFormDialogOpen(purchaseSkuDialog)) renderPurchaseSkuOptions();
+  purchaseState.catalogDirty = false;
 }
 
 function updatePurchaseLineControls() {
@@ -1124,7 +1127,7 @@ function updatePurchaseLineControls() {
   rows.forEach((line, index) => {
     line.setAttribute("aria-label", `第 ${index + 1} 行 SKU`);
     const remove = line.querySelector("[data-remove-purchase]");
-    remove.hidden = count === 1 && !hasCatalog;
+    remove.hidden = count === 1 && !hasCatalog && Boolean(line.dataset.number);
     remove.setAttribute("aria-label", `移除第 ${index + 1} 行 SKU`);
   });
   updatePurchaseSkuChoices(rows);
@@ -2020,7 +2023,7 @@ function updateProductSummary(item) {
     skus: item.skus.map(({ code, name, cost, overrides }) => ({
       code, name, cost, unitsPerCarton: overrides?.unitsPerCarton ?? item.logistics.unitsPerCarton,
     })) };
-  state.products = upsert(state.products, summary, productSort);
+  setProducts(upsert(state.products, summary, productSort));
   state.productPage = 0;
 }
 
@@ -2196,7 +2199,7 @@ function mutateProduct(mutation, success, selectForPricing = false) {
     state.productRequest++;
     if (item) updateProductSummary(item);
     else {
-      state.products = state.products.filter((product) => product.id !== editor.id);
+      setProducts(state.products.filter((product) => product.id !== editor.id));
       archiveSelection.delete(editor.id);
     }
     if (editor === productEditor) {
