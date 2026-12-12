@@ -376,6 +376,7 @@ function closeWorkspaceTab(view) {
 }
 
 function navigate(focusHeading = false) {
+  dialogOpenRequest++;
   closeCatalogPicker();
   closePurchaseDatePickers();
   commandPalette.close();
@@ -1757,15 +1758,70 @@ function openDraftDatabase() {
   });
 }
 
-async function draftRequest(method, key, value) {
+async function draftTransaction(mode, action) {
   const database = await openDraftDatabase();
   return new Promise((resolve, reject) => {
-    const transaction = database.transaction("dialogDrafts", method === "get" ? "readonly" : "readwrite");
-    const store = transaction.objectStore("dialogDrafts");
-    const request = method === "put" ? store.put(value, key) : store[method](key);
-    transaction.oncomplete = () => resolve(request.result);
+    const transaction = database.transaction("dialogDrafts", mode);
+    const request = action(transaction.objectStore("dialogDrafts"));
+    transaction.oncomplete = () => resolve(request?.result);
     transaction.onabort = () => reject(transaction.error);
   });
+}
+
+function workspaceDraftKey(key) {
+  return `${workspaceId}:${key}`;
+}
+
+function saveDraft(key, value) {
+  return draftTransaction("readwrite", (store) => value === undefined ? store.delete(key) : store.put(value, key));
+}
+
+function loadDraft(key) {
+  if (unsavedDrafts.has(key)) return unsavedDrafts.get(key);
+  return draftTransaction("readonly", (store) => store.get(key)).catch(() => undefined);
+}
+
+async function loadFormDrafts(keys, name, current) {
+  const scoped = keys.map(workspaceDraftKey);
+  const read = () => Promise.all(scoped.map(loadDraft));
+  if (scoped.some((key) => unsavedDrafts.has(key))) return read();
+
+  // Read the pair in one snapshot. Leave photos in legacy drafts untouched until confirmation.
+  let saved, legacy;
+  try {
+    await draftTransaction("readonly", (store) => {
+      saved = scoped.map((key) => store.get(key));
+      legacy = keys.map((key) => store.getKey(key));
+    });
+  } catch {
+    return [];
+  }
+  const drafts = saved.map((request) => request.result);
+  if (drafts.some(Boolean) || !legacy.some((request) => request.result) || !current() || hasModal()) return drafts;
+  const restore = await confirmAction({
+    title: name ? `为「${name}」恢复旧版草稿？` : "恢复旧版草稿？",
+    description: "旧版草稿未记录所属数据库。恢复后仅在当前库中可用，仍需手动保存。取消会保留原稿。",
+    action: "恢复草稿", destructive: false,
+  });
+  if (!current()) return drafts;
+  if (!restore) return read();
+
+  try {
+    // Move the draft and its conflict backup together. add() aborts the move if another tab wrote first.
+    await draftTransaction("readwrite", (store) => {
+      for (const key of keys) {
+        const source = store.get(key);
+        source.onsuccess = () => {
+          if (!source.result) return;
+          store.add(source.result, workspaceDraftKey(key));
+          store.delete(key);
+        };
+      }
+    });
+  } catch {
+    throw new Error("未能恢复旧版草稿，请重新打开表单后重试");
+  }
+  return read();
 }
 
 function draftFieldKey(field) {
@@ -1818,7 +1874,8 @@ function readProductDraft() {
 
 async function openProductEditor(hash, id, fromPricing) {
   const returnHref = fromPricing ? "#pricing" : "#products";
-  const key = `product-dialog:${id || "new"}`;
+  const formKey = `product-dialog:${id || "new"}`;
+  const key = workspaceDraftKey(formKey);
   const editor = { hash, id, returnHref, key, draftKey: key, backupKey: `${key}:conflict`, timer: null };
   productEditor = editor;
   const back = byId("product-back");
@@ -1831,10 +1888,13 @@ async function openProductEditor(hash, id, fromPricing) {
 
   await productMutation;
   try {
-    const [item, categories, draft, backup] = await Promise.all([
+    const [item, categories] = await Promise.all([
       id ? request(`/products/${id}`).catch((error) => { if (error.status !== 404) throw error; }) : null,
-      request("/categories"), loadDraft(editor.key), id ? loadDraft(editor.backupKey) : undefined,
+      request("/categories"),
     ]);
+    if (editor !== productEditor) return;
+    const [draft, backup] = await loadFormDrafts(id ? [formKey, `${formKey}:conflict`] : [formKey], item?.name,
+      () => editor === productEditor && state.view === "product-editor");
     if (editor !== productEditor) return;
     state.categories = categories.sort(categorySort);
     editor.item = item;
@@ -1869,10 +1929,6 @@ function renderProductConflict(editor) {
       editor.conflict ? "服务器上的商品已更新。载入最新版本时会保留当前草稿。" : "有一份因版本冲突保留的草稿。";
 }
 
-function loadDraft(key) {
-  return unsavedDrafts.has(key) ? unsavedDrafts.get(key) : draftRequest("get", key).catch(() => undefined);
-}
-
 function markProductDraftDirty() {
   const editor = productEditor;
   if (!editor || productForm.hidden) return;
@@ -1892,7 +1948,7 @@ async function writeProductDraft(key, value) {
   // Keep the latest value available while IndexedDB commits, including on immediate re-entry.
   unsavedDrafts.set(key, value);
   try {
-    await draftRequest(value === undefined ? "delete" : "put", key, value);
+    await saveDraft(key, value);
     if (unsavedDrafts.get(key) === value) unsavedDrafts.delete(key);
     return true;
   } catch {
@@ -1981,14 +2037,21 @@ byId("view-conflict-draft").addEventListener("click", async () => {
 
 async function openDialog(dialog, prepare, item) {
   const sequence = ++dialogOpenRequest;
-  const key = `${dialog.id}:${item?.id ?? item?.currency ?? "new"}`;
-  const draft = unsavedDrafts.has(key) ? unsavedDrafts.get(key) : await draftRequest("get", key).catch(() => undefined);
-  if (sequence !== dialogOpenRequest || workspace.hidden || hasModal()) return;
+  const formKey = `${dialog.id}:${item?.id ?? item?.currency ?? "new"}`;
+  const current = () => sequence === dialogOpenRequest && !workspace.hidden;
+  let draft;
+  try {
+    [draft] = await loadFormDrafts([formKey], item?.name ?? item?.currency, current);
+  } catch (error) {
+    if (current()) notice(error.message, true);
+    return;
+  }
+  if (!current() || hasModal()) return;
 
   const focus = prepare(item, draft);
   restoreDraftFields(dialog, "[name]", draft?.fields);
   if (dialog === rateDialog) syncRateFields();
-  dialogDrafts.set(dialog, { key, dirty: false });
+  dialogDrafts.set(dialog, { key: workspaceDraftKey(formKey), dirty: false });
   openFormDialog(dialog, focus);
   dialog.querySelector(".dialog-body").scrollTop = 0;
 }
@@ -2016,7 +2079,7 @@ function closeDialog(dialog, { discardDraft = false } = {}) {
   const value = discardDraft ? undefined : { fields: readDraftFields(dialog, "[name]") };
   if (value && dialog === rateDialog) value.fields.autoSync = rateAutoSync;
   dialog.inert = true;
-  draft.closing = draftRequest(discardDraft ? "delete" : "put", draft.key, value)
+  draft.closing = saveDraft(draft.key, value)
     .then(() => unsavedDrafts.delete(draft.key))
     .catch(() => {
       unsavedDrafts.set(draft.key, value);
