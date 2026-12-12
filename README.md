@@ -92,13 +92,16 @@ go run .
 | 市场与平台 | `list_markets`、`save_market` |
 | 汇率与报价 | `list_exchange_rates`、`save_exchange_rate`、`sync_exchange_rates`、`quote_sku` |
 
-连接后，可以对 agent 说「找到 SKU `BOX-S`，把它的单件采购成本改成 35 元，再算出各市场的建议售价」。对应的调用参数如下，`productId` 可从搜索结果获取：
+连接后，可以对 agent 说「找到 SKU `BOX-S`，把它的单件采购成本改成 35 元，再算出各市场的建议售价」。假设搜索到的商品编号为 123，读取时版本为 7，更新成功后返回的版本为 8，可依次调用下列工具。
 
 ```text
 search_products {"query":"BOX-S"}
-update_sku {"productId":123,"skuCode":"BOX-S","cost":35}
-quote_sku {"productId":123,"skuCode":"BOX-S"}
+get_product {"productId":123}
+update_sku {"productId":123,"skuCode":"BOX-S","cost":35,"revision":7}
+quote_sku {"productId":123,"skuCode":"BOX-S","revision":8}
 ```
+
+`update_product`、`update_sku` 和 `add_sku` 可传入 `get_product` 或上次成功写入返回的商品版本号 `revision`。若商品已更新，本次修改不会写入。请重新读取商品并核对变化后再提交。版本号须为正整数，省略时仍按最新档案修改指定字段。
 
 `search_products` 按商品名称、SKU 编码或 SKU 名称做子串匹配，搜索时忽略大小写，保留重音符号。例如输入 `été` 可找到 `ÉTÉ`。调用 `update_sku` 或 `quote_sku` 时，仍须使用商品档案中的完整原始编码。
 

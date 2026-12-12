@@ -56,8 +56,13 @@ type newProduct struct {
 	SKUs        []newSKU  `json:"skus" jsonschema:"One to 100 SKUs"`
 }
 
+type productPrecondition struct {
+	Revision *int64 `json:"revision,omitempty" jsonschema:"Expected product revision from get_product or the last successful write. Supply it to prevent overwriting newer changes"`
+}
+
 type productChanges struct {
 	productLookup
+	productPrecondition
 	Name        *string             `json:"name,omitempty"`
 	CategoryID  *int64              `json:"categoryId,omitempty" jsonschema:"Set zero to clear the category"`
 	Description *string             `json:"description,omitempty"`
@@ -66,11 +71,13 @@ type productChanges struct {
 
 type skuAddition struct {
 	productLookup
+	productPrecondition
 	SKU newSKU `json:"sku"`
 }
 
 type skuChanges struct {
 	skuLookup
+	productPrecondition
 	Code           *string             `json:"code,omitempty" jsonschema:"New SKU code when renaming"`
 	Name           *string             `json:"name,omitempty"`
 	Cost           *float64            `json:"cost,omitempty" jsonschema:"Unit purchase cost in CNY"`
@@ -159,9 +166,12 @@ func (data *store) createMCPProduct(ctx context.Context, input newProduct) (prod
 	return item, mcpStorageError(err)
 }
 
-func (data *store) changeMCPProduct(ctx context.Context, id int64, edit func(*product) error) (product, error) {
+func (data *store) changeMCPProduct(ctx context.Context, id int64, revision *int64, edit func(*product) error) (product, error) {
 	if err := validMCPID(id); err != nil {
 		return product{}, err
+	}
+	if revision != nil && *revision < 1 {
+		return product{}, errors.New("商品版本号须为正整数")
 	}
 	tx, err := data.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -176,6 +186,9 @@ func (data *store) changeMCPProduct(ctx context.Context, id int64, edit func(*pr
 		return product{}, mcpStorageError(sql.ErrNoRows)
 	}
 	item := items[0]
+	if revision != nil && *revision != item.Revision {
+		return product{}, errProductConflict
+	}
 	if err := edit(&item); err != nil {
 		return product{}, err
 	}
@@ -189,7 +202,7 @@ func (data *store) changeMCPProduct(ctx context.Context, id int64, edit func(*pr
 }
 
 func (data *store) updateMCPProduct(ctx context.Context, input productChanges) (product, error) {
-	return data.changeMCPProduct(ctx, input.ProductID, func(item *product) error {
+	return data.changeMCPProduct(ctx, input.ProductID, input.Revision, func(item *product) error {
 		assignIfSet(&item.Name, input.Name)
 		assignIfSet(&item.Description, input.Description)
 		if input.CategoryID != nil {
@@ -203,14 +216,14 @@ func (data *store) updateMCPProduct(ctx context.Context, input productChanges) (
 }
 
 func (data *store) addMCPSKU(ctx context.Context, input skuAddition) (product, error) {
-	return data.changeMCPProduct(ctx, input.ProductID, func(item *product) error {
+	return data.changeMCPProduct(ctx, input.ProductID, input.Revision, func(item *product) error {
 		item.SKUs = append(item.SKUs, input.SKU.sku())
 		return nil
 	})
 }
 
 func (data *store) updateMCPSKU(ctx context.Context, input skuChanges) (product, error) {
-	return data.changeMCPProduct(ctx, input.ProductID, func(item *product) error {
+	return data.changeMCPProduct(ctx, input.ProductID, input.Revision, func(item *product) error {
 		for index := range item.SKUs {
 			entry := &item.SKUs[index]
 			if entry.Code == input.SKUCode {

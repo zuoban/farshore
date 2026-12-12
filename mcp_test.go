@@ -85,6 +85,17 @@ func TestMCPManagement(t *testing.T) {
 		}
 		decodeMCPResult(t, result.StructuredContent, output)
 	}
+	reject := func(name string, args map[string]any, reason string) {
+		t.Helper()
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil || !result.IsError || len(result.Content) == 0 {
+			t.Fatalf("expected %s error for %v: %+v, %v", name, args, result, err)
+		}
+		message, ok := result.Content[0].(*mcp.TextContent)
+		if !ok || !strings.Contains(message.Text, reason) {
+			t.Fatalf("expected %q for %s %v, got %+v", reason, name, args, result.Content[0])
+		}
+	}
 	var group category
 	call("save_category", map[string]any{"name": "家居"}, &group)
 	var item product
@@ -123,6 +134,48 @@ func TestMCPManagement(t *testing.T) {
 			t.Fatalf("unexpected search results for %q at offset %d: %+v", test.query, test.offset, results)
 		}
 	}
+
+	// A web save between the agent's read and write must survive a stale edit.
+	stale := bag.Revision
+	bag.SKUs[0].Cost = 25
+	if err := data.saveProduct(ctx, &bag, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"update_sku", map[string]any{"skuCode": "MÜN-S", "cost": 30}},
+		{"update_product", map[string]any{"name": "旅行收纳袋"}},
+		{"add_sku", map[string]any{"sku": newSKU{Code: "MÜN-M", Name: "中号"}}},
+	} {
+		change.args["productId"] = bag.ID
+		change.args["revision"] = stale
+		reject(change.tool, change.args, "商品已更新")
+		for _, invalid := range []int{0, -1} {
+			change.args["revision"] = invalid
+			reject(change.tool, change.args, "版本号")
+		}
+		var latest product
+		call("get_product", map[string]any{"productId": bag.ID}, &latest)
+		if !reflect.DeepEqual(latest, bag) {
+			t.Fatalf("rejected %s changed the product: %+v", change.tool, latest)
+		}
+		change.args["revision"] = latest.Revision
+		call(change.tool, change.args, &bag)
+		if bag.Revision <= latest.Revision {
+			t.Fatalf("%s did not advance revision %d", change.tool, latest.Revision)
+		}
+		// A replay must report the conflict even when adding the SKU again would be invalid.
+		reject(change.tool, change.args, "商品已更新")
+	}
+	var savedBag product
+	call("get_product", map[string]any{"productId": bag.ID}, &savedBag)
+	if savedBag.Revision != bag.Revision || savedBag.Name != "旅行收纳袋" || len(savedBag.SKUs) != 3 ||
+		savedBag.SKUs[0].Cost != 30 || savedBag.SKUs[2].Code != "MÜN-M" {
+		t.Fatalf("incorrect product after retrying with fresh revisions: %+v", savedBag)
+	}
+
 	call("add_sku", map[string]any{"productId": id, "sku": newSKU{Code: "BOX-M", Name: "中号", Cost: 0}}, &item)
 	call("update_sku", map[string]any{"productId": id, "skuCode": "BOX-S", "cost": 35}, &item)
 	call("update_product", map[string]any{"productId": id, "categoryId": 0, "logistics": map[string]any{"unitsPerCarton": 24}}, &item)
@@ -246,14 +299,7 @@ func TestMCPManagement(t *testing.T) {
 	rejectQuote := func(args map[string]any, reason string) {
 		t.Helper()
 		args["productId"], args["skuCode"] = id, "BOX-S"
-		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "quote_sku", Arguments: args})
-		if err != nil || !result.IsError || len(result.Content) == 0 {
-			t.Fatalf("expected quote error for %v: %+v, %v", args, result, err)
-		}
-		message, ok := result.Content[0].(*mcp.TextContent)
-		if !ok || !strings.Contains(message.Text, reason) {
-			t.Fatalf("expected %q for %v, got %+v", reason, args, result.Content[0])
-		}
+		reject("quote_sku", args, reason)
 	}
 	rejectQuote(map[string]any{"skuNumber": 3}, "版本号")
 	rejectQuote(map[string]any{"revision": 0}, "版本号")
