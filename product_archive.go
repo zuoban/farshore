@@ -24,6 +24,7 @@ const (
 
 var (
 	errInvalidArchive  = errors.New("商品包无效")
+	errArchiveProduct  = errors.New("无法导出商品")
 	errArchiveTooLarge = errors.New("商品包超过 512 MiB，请分批导出")
 	errArchiveConflict = errors.New("无法确定要覆盖的商品")
 )
@@ -44,15 +45,15 @@ type archivedProduct struct {
 	CoverID     int64     `json:"coverId,omitempty"`
 }
 
-func (record *archivedProduct) visitImages(visit func(*int64) error) error {
+func (record *archivedProduct) visitImages(visit func(ref *int64, skuCode string) error) error {
 	if record.CoverID != 0 {
-		if err := visit(&record.CoverID); err != nil {
+		if err := visit(&record.CoverID, ""); err != nil {
 			return err
 		}
 	}
 	for i := range record.SKUs {
 		if ref := &record.SKUs[i].ImageID; *ref != 0 {
-			if err := visit(ref); err != nil {
+			if err := visit(ref, record.SKUs[i].Code); err != nil {
 				return err
 			}
 		}
@@ -151,14 +152,26 @@ func (data *store) writeProductArchive(ctx context.Context, dst io.Writer, ids [
 			return sql.ErrNoRows
 		}
 		p := items[0]
+		// Legacy records can predate today's validation. Import resolves categories by name alone.
+		p.CategoryID = 0
+		if err := p.validate(); err != nil {
+			return fmt.Errorf("%w「%s」（编号 %d）。%v", errArchiveProduct, p.Name, id, err)
+		}
 		record := archivedProduct{Name: p.Name, Category: p.Category, Description: p.Description, Logistics: p.Logistics, SKUs: p.SKUs}
 		if len(p.Images) > 0 {
 			record.CoverID = p.Images[0]
 		}
-		if err := record.visitImages(func(ref *int64) error {
+		if err := record.visitImages(func(ref *int64, code string) error {
 			var content []byte
 			if err := tx.QueryRowContext(ctx, `SELECT content FROM images WHERE product_id=? AND id=?`, id, *ref).Scan(&content); err != nil {
 				return err
+			}
+			if _, err := productImageFormat(content); err != nil {
+				field := "封面"
+				if code != "" {
+					field = "SKU「" + code + "」的图片"
+				}
+				return fmt.Errorf("%w「%s」（编号 %d），请更换%s。%v", errArchiveProduct, p.Name, id, field, err)
 			}
 			imageKey++
 			*ref = imageKey
@@ -336,7 +349,7 @@ func (data *store) restoreProductArchive(ctx context.Context, src io.ReaderAt, s
 			result.Created++
 		case !overwrite:
 			// A skipped record still has to belong to a complete, valid ZIP.
-			if err := record.visitImages(func(ref *int64) error {
+			if err := record.visitImages(func(ref *int64, _ string) error {
 				_, err := files.image(*ref)
 				return err
 			}); err != nil {
@@ -377,7 +390,7 @@ func archiveError(c *gin.Context, err error) {
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 	case errors.Is(err, errArchiveTooLarge):
 		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": err.Error()})
-	case errors.Is(err, errInvalidArchive):
+	case errors.Is(err, errInvalidArchive), errors.Is(err, errArchiveProduct):
 		badRequest(c, err)
 	default:
 		storageError(c, err)

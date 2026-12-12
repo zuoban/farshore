@@ -94,6 +94,32 @@ func TestProductArchiveTransfer(t *testing.T) {
 		post(exporter, "export", "application/json", strings.NewReader(`{"ids":`+ids+`}`), http.StatusBadRequest)
 	}
 	post(exporter, "export", "application/json", strings.NewReader(`{"ids":[1,999]}`), http.StatusNotFound)
+
+	// An invalid legacy record must stop the download even after a valid product was packed.
+	checkInvalid := func(item product, cover *upload, photos map[int]upload, reason string) {
+		t.Helper()
+		if err := source.saveProduct(ctx, &item, cover, photos); err != nil {
+			t.Fatal(err)
+		}
+		selection := fmt.Sprintf(`{"ids":[%d,%d]}`, selected.ID, item.ID)
+		res := post(exporter, "export", "application/json", strings.NewReader(selection), http.StatusBadRequest)
+		var problem struct{ Error string }
+		if err := json.Unmarshal(res.Body.Bytes(), &problem); err != nil || res.Header().Get("Content-Disposition") != "" ||
+			!strings.Contains(problem.Error, item.Name) || !strings.Contains(problem.Error, reason) {
+			t.Fatalf("expected the failed product and reason instead of a ZIP: %s, %v", res.Body, err)
+		}
+	}
+	duplicate := makeItem("旧款收纳盒", shared)
+	duplicate.SKUs[1].Code = "blue"
+	checkInvalid(duplicate, nil, nil, "重复")
+	unpacked := makeItem("样品", 0)
+	unpacked.Logistics.UnitsPerCarton = 0
+	checkInvalid(unpacked, nil, nil, "装箱数")
+	checkInvalid(makeItem("旅行箱", categoryID(source, strings.Repeat("长", 81))), nil, nil, "分类")
+	badImage := upload{"image/png", []byte("not a PNG")}
+	checkInvalid(makeItem("背包", 0), &badImage, nil, "封面")
+	checkInvalid(makeItem("旧款旅行袋", newGroup), &cover, map[int]upload{1: badImage}, "AMBER")
+
 	exported := post(exporter, "export", "application/json", strings.NewReader(
 		fmt.Sprintf(`{"ids":[%d,%d]}`, other.ID, selected.ID)), http.StatusOK)
 	if exported.Header().Get("Content-Type") != "application/zip" || !strings.Contains(exported.Header().Get("Content-Disposition"), "attachment") {

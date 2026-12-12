@@ -269,8 +269,19 @@ func readUpload(header *multipart.FileHeader) (upload, error) {
 
 func readProductImage(file io.Reader) (upload, error) {
 	content, err := io.ReadAll(io.LimitReader(file, maxImageSize+1))
-	if err != nil || len(content) > maxImageSize {
-		return upload{}, errors.New("无法读取图片或图片超过 5 MB")
+	if err != nil {
+		return upload{}, errors.New("无法读取图片")
+	}
+	format, err := productImageFormat(content)
+	if err != nil {
+		return upload{}, err
+	}
+	return upload{"image/" + format, content}, nil
+}
+
+func productImageFormat(content []byte) (string, error) {
+	if len(content) > maxImageSize {
+		return "", errors.New("单张图片最多 5 MB")
 	}
 	config, format, err := image.DecodeConfig(bytes.NewReader(content))
 	if format == "webp" {
@@ -284,9 +295,9 @@ func readProductImage(file io.Reader) (upload, error) {
 	}
 	if err != nil || config.Width < 1 || config.Height < 1 || config.Width > 16000 || config.Height > 16000 ||
 		int64(config.Width)*int64(config.Height) > 40_000_000 {
-		return upload{}, errors.New("请上传 JPG、PNG、GIF 或 WebP 图片，且像素总数不超过 4000 万")
+		return "", errors.New("请上传 JPG、PNG、GIF 或 WebP 图片，且像素总数不超过 4000 万")
 	}
-	return upload{"image/" + format, content}, nil
+	return format, nil
 }
 
 func (data *store) deleteProduct(ctx *gin.Context) {
