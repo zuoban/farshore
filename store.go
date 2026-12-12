@@ -418,28 +418,41 @@ type productListItem struct {
 }
 
 func (data *store) productList(ctx context.Context) ([]productListItem, error) {
-	rows, err := data.db.QueryContext(ctx, `SELECT p.id, p.name, COALESCE(p.category_id, 0), COALESCE(c.name, ''), p.updated_at,
-		COALESCE((SELECT id FROM images WHERE product_id=p.id AND position >= 0), 0),
-		(SELECT json_group_array(json_object('code', s.code, 'name', s.name, 'cost', s.cost,
-			'unitsPerCarton', `+skuUnitsPerCartonSQL+`) ORDER BY s.position) FROM skus s WHERE s.product_id=p.id)
-		FROM products p LEFT JOIN categories c ON c.id=p.category_id ORDER BY p.updated_at DESC, p.id DESC`)
+	tx, err := data.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer tx.Rollback()
 	items := make([]productListItem, 0)
-	for rows.Next() {
-		var item productListItem
-		var encoded string
-		if err := rows.Scan(&item.ID, &item.Name, &item.CategoryID, &item.Category, &item.UpdatedAt, &item.CoverID, &encoded); err != nil {
-			return nil, err
+	positions := make(map[int64]int)
+	if err := eachRow(ctx, tx, `SELECT p.id, p.name, COALESCE(p.category_id, 0), COALESCE(c.name, ''), p.updated_at,
+		COALESCE((SELECT id FROM images WHERE product_id=p.id AND position >= 0), 0)
+		FROM products p LEFT JOIN categories c ON c.id=p.category_id ORDER BY p.updated_at DESC, p.id DESC`, nil, func(rows *sql.Rows) error {
+		item := productListItem{SKUs: []skuListItem{}}
+		if err := rows.Scan(&item.ID, &item.Name, &item.CategoryID, &item.Category, &item.UpdatedAt, &item.CoverID); err != nil {
+			return err
 		}
-		if err := json.Unmarshal([]byte(encoded), &item.SKUs); err != nil {
-			return nil, err
-		}
+		positions[item.ID] = len(items)
 		items = append(items, item)
+		return nil
+	}); err != nil {
+		return nil, err
 	}
-	return items, rows.Err()
+	// Scan costs directly. SQLite's JSON formatting can round them across a purchase price boundary.
+	if err := eachRow(ctx, tx, `SELECT s.product_id, s.code, s.name, s.cost, `+skuUnitsPerCartonSQL+`
+		FROM skus s JOIN products p ON p.id=s.product_id ORDER BY s.product_id, s.position`, nil, func(rows *sql.Rows) error {
+		var productID int64
+		var entry skuListItem
+		if err := rows.Scan(&productID, &entry.Code, &entry.Name, &entry.Cost, &entry.UnitsPerCarton); err != nil {
+			return err
+		}
+		position := positions[productID]
+		items[position].SKUs = append(items[position].SKUs, entry)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return items, tx.Commit()
 }
 
 type skuQuotes struct {

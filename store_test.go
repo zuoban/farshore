@@ -300,6 +300,36 @@ func TestMigrateSKULogistics(t *testing.T) {
 	}
 }
 
+func TestProductListSKUs(t *testing.T) {
+	data, err := openStore(filepath.Join(t.TempDir(), "catalog.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { data.db.Close() })
+	// These costs round to different four-decimal purchase prices.
+	item := product{Name: "收纳盒", Logistics: logistics{UnitsPerCarton: 12}, SKUs: []sku{
+		{Code: "S", Name: "小号", Cost: 1.2345499999999998},
+		{Code: "L", Name: "大号", Cost: 1.23455, Overrides: logisticsOverrides{UnitsPerCarton: new(6)}},
+	}}
+	if err := data.saveProduct(t.Context(), &item, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Older catalogs can also contain products without SKUs.
+	empty := product{Name: "样品"}
+	if err := data.saveProduct(t.Context(), &empty, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	list, err := data.productList(t.Context())
+	if err != nil || len(list) != 2 || list[0].ID != empty.ID || list[0].SKUs == nil || len(list[0].SKUs) != 0 ||
+		list[1].ID != item.ID || len(list[1].SKUs) != 2 {
+		t.Fatalf("unexpected product summaries: %+v, %v", list, err)
+	}
+	if got := list[1].SKUs; got[0] != (skuListItem{Code: "S", Name: "小号", Cost: item.SKUs[0].Cost, UnitsPerCarton: 12}) ||
+		got[1] != (skuListItem{Code: "L", Name: "大号", Cost: item.SKUs[1].Cost, UnitsPerCarton: 6}) {
+		t.Fatalf("summary changed SKU order, costs or packing: %+v", got)
+	}
+}
+
 func TestMigrateSingleCover(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "legacy.sqlite")
 	legacy, err := sql.Open("sqlite", path)
