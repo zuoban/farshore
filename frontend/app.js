@@ -1131,19 +1131,23 @@ function updatePurchaseLineControls() {
 
 function updatePurchaseTotal() {
   let total = 0n;
+  let totalKnown = true;
   let cartons = 0;
   let packingKnown = true;
   for (const line of purchaseLineRows()) {
     const quantity = line.querySelector('[name="quantity"]');
-    const perCarton = Number(line.dataset.unitsPerCarton ?? line.querySelector('[name="skuCode"]')?.selectedOptions[0]?.dataset.unitsPerCarton);
-    const count = perCarton > 0 && quantity.validity.valid ? Math.ceil(quantity.valueAsNumber / perCarton) : 0;
+    const quantityValid = quantity.validity.valid;
+    const sku = line.dataset.number ? null : line.querySelector('[name="skuCode"]');
+    const perCarton = Number(sku ? sku.selectedOptions[0]?.dataset.unitsPerCarton : line.dataset.unitsPerCarton);
+    const count = perCarton > 0 && quantityValid ? Math.ceil(quantity.valueAsNumber / perCarton) : 0;
     line.querySelector("[data-purchase-cartons]").textContent = perCarton > 0
       ? `${perCarton} 件/箱 · ${count || "—"} 箱` : "装箱数待确认";
     cartons += count;
     if (!count) packingKnown = false;
     const price = line.querySelector('[name="unitPrice"]');
     const subtotal = line.querySelector("[data-purchase-subtotal]");
-    if (!quantity.validity.valid || !price.validity.valid) {
+    if ((sku && !sku.value) || !quantityValid || !price.validity.valid) {
+      totalKnown = false;
       subtotal.textContent = "—";
       continue;
     }
@@ -1152,7 +1156,7 @@ function updatePurchaseTotal() {
     total += cents;
     subtotal.textContent = purchaseMoney(cents);
   }
-  byId("purchase-total").textContent = purchaseMoney(total);
+  byId("purchase-total").textContent = totalKnown ? purchaseMoney(total) : "—";
   byId("purchase-cartons").textContent = packingKnown ? `合计 ${numbers.format(cartons)} 箱` : "总箱数待确认";
 }
 
