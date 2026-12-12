@@ -216,7 +216,7 @@ CSV 末尾的「商品编号」「SKU 序号」「商品版本号」用于在同
 
 通过 API 修改唛头时，可用 `GET /api/shipping-marks` 返回的 `revision` 防止覆盖其他窗口的更改。`PUT /api/shipping-marks/:id` 在 JSON 中传入 `revision`。`DELETE /api/shipping-marks/:id` 使用 `?revision=<revision>`，请求体不能包含字段。版本不匹配或记录已删除时返回 `409`，响应中的 `field` 为 `revision`。
 
-版本号须为正整数。传错位置、删除时重复传入版本号或新增时传入版本号均返回 `400`。旧客户端省略版本号时仍按编号操作。
+版本号须为正整数。编辑或删除时只能传一次 `revision`，即使重复的值相同也会返回 `400`。传入 `null`、传错位置或新增时提供版本号也会返回 `400`。旧客户端省略版本号时仍按编号操作。
 
 ## 订单利润
 

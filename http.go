@@ -581,9 +581,9 @@ func (data *store) writeShippingMark(ctx *gin.Context) {
 		return
 	}
 	var input struct {
-		Name     string          `json:"name"`
-		Text     *string         `json:"text"`
-		Revision json.RawMessage `json:"revision"`
+		Name     string           `json:"name"`
+		Text     *string          `json:"text"`
+		Revision positiveIntInput `json:"revision"`
 	}
 	if err := readJSON(ctx, &input); err != nil {
 		badRequest(ctx, err)
@@ -598,12 +598,15 @@ func (data *store) writeShippingMark(ctx *gin.Context) {
 		badRequest(ctx, errors.New("请提供唛头文本"))
 		return
 	}
-	item := shippingMark{ID: id, Name: input.Name, Text: *input.Text}
-	// Only omission opts a legacy client out of the guard, never an explicit null or zero.
-	if input.Revision != nil && (id == 0 || json.Unmarshal(input.Revision, &item.Revision) != nil || item.Revision < 1) {
-		badRequest(ctx, errors.New("只有编辑唛头时可提供版本号，且版本号须为正整数"))
+	if id == 0 && input.Revision != 0 {
+		badRequest(ctx, errors.New("新增唛头时请勿提供版本号"))
 		return
 	}
+	if input.Revision < 0 {
+		badRequest(ctx, errors.New("唛头版本号须为正整数，且不能重复提供"))
+		return
+	}
+	item := shippingMark{ID: id, Name: input.Name, Text: *input.Text, Revision: int64(input.Revision)}
 	if err := data.saveShippingMark(ctx.Request.Context(), &item); err != nil {
 		shippingMarkWriteError(ctx, item.Revision, err)
 		return

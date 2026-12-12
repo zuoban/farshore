@@ -167,6 +167,8 @@ func TestShippingMarkWriteRevision(t *testing.T) {
 	if duplicate := send("POST", path, body, http.StatusConflict); strings.Contains(duplicate.Body.String(), `"field":"revision"`) {
 		t.Fatalf("duplicate name reported as a stale edit: %s", duplicate.Body)
 	}
+	body["revision"] = nil
+	send("POST", path, body, http.StatusBadRequest)
 	body["revision"] = original.Revision
 	send("POST", path, body, http.StatusBadRequest)
 	body["text"] = "  CEBU\nPH  "
@@ -176,21 +178,33 @@ func TestShippingMarkWriteRevision(t *testing.T) {
 		t.Fatalf("expected updated mark and revision: %s", updated.Body)
 	}
 	body["text"] = "旧窗口"
+	stale := strconv.FormatInt(original.Revision, 10)
 	for _, conflict := range []*httptest.ResponseRecorder{
 		send("PUT", markPath, body, http.StatusConflict),
-		send("DELETE", markPath+"?revision="+strconv.FormatInt(original.Revision, 10), nil, http.StatusConflict),
+		send("DELETE", markPath+"?revision="+stale, nil, http.StatusConflict),
 	} {
 		if !strings.Contains(conflict.Body.String(), `"field":"revision"`) {
 			t.Fatalf("expected a revision conflict: %s", conflict.Body)
 		}
 	}
 	delete(body, "revision")
-	send("PUT", markPath+"?revision="+strconv.FormatInt(original.Revision, 10), body, http.StatusBadRequest)
-	for _, invalid := range []any{nil, 0, -1, 1.5, "2"} {
+	send("PUT", markPath+"?revision="+stale, body, http.StatusBadRequest)
+	for _, invalid := range []any{nil, 0, -1, 1.5, "2", json.Number("9223372036854775808")} {
 		body["revision"] = invalid
 		send("PUT", markPath, body, http.StatusBadRequest)
 	}
 	version := strconv.FormatInt(latest.Revision, 10)
+	// A later value must never replace a stale or malformed edit guard.
+	for _, fields := range []string{
+		`"revision":` + stale + `,"revision":` + version,
+		`"revision":` + version + `,"revision":` + stale,
+		`"revision":` + version + `,"revision":` + version,
+		`"revision":null,"revision":` + version,
+		`"revision":` + stale + `,"Revision":` + version,
+	} {
+		payload := json.RawMessage(`{"name":"旧名称","text":"旧窗口",` + fields + `}`)
+		send("PUT", markPath, payload, http.StatusBadRequest)
+	}
 	staleBody := map[string]int64{"revision": original.Revision}
 	send("DELETE", markPath, staleBody, http.StatusBadRequest)
 	send("DELETE", markPath+"?revision="+version, staleBody, http.StatusBadRequest)
