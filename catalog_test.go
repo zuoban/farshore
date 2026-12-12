@@ -58,7 +58,7 @@ func TestQuoteDisplayAndCSVRoundDecimalTies(t *testing.T) {
 	if display := amounts.Display; display.ProfitCNY != "0.13" || display.ActualMargin != "3.13" {
 		t.Fatalf("expected half-up rounding of 0.125 CNY and 3.125%%: %+v", display)
 	}
-	row := quoteCSVRow(product{}, entry, result, time.Time{})
+	row := quoteCSVRow(&product{SKUs: []sku{entry}}, 0, result, time.Time{})
 	if row[12] != "1.25" || row[13] != "1.00" || row[14] != "0.13" || row[15] != "3.13" {
 		t.Fatalf("unexpected CSV prices, profit and margin: %v", row)
 	}

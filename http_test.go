@@ -292,7 +292,9 @@ func TestProductQuotesLegacyDuplicateCodes(t *testing.T) {
 	if err := data.saveMarket(t.Context(), &profile); err != nil {
 		t.Fatal(err)
 	}
-	path := "/api/products/" + strconv.FormatInt(item.ID, 10) + "/quotes?sku=A%2B1"
+	productID := strconv.FormatInt(item.ID, 10)
+	productPath := "/api/products/" + productID
+	path := productPath + "/quotes?sku=A%2B1"
 	get := func(query string, status int) skuQuotes {
 		t.Helper()
 		response := httptest.NewRecorder()
@@ -334,12 +336,37 @@ func TestProductQuotesLegacyDuplicateCodes(t *testing.T) {
 		get(query, http.StatusBadRequest)
 	}
 	item.SKUs[0], item.SKUs[2] = item.SKUs[2], item.SKUs[0]
+	item.SKUs[1].Overrides.UnitsPerCarton = new(0)
 	if err := data.saveProduct(t.Context(), &item, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	get("&skuNumber=3"+revision, 409)
-	if current := get("&skuNumber=3&revision="+strconv.FormatInt(item.Revision, 10), 200); current.PurchaseCost != 25 {
+	currentRevision := strconv.FormatInt(item.Revision, 10)
+	if current := get("&skuNumber=3&revision="+currentRevision, 200); current.PurchaseCost != 25 {
 		t.Fatalf("expected the new order after reloading: %+v", current)
+	}
+
+	// The same code appears on both sides of an unpriced SKU after reordering.
+	exported := httptest.NewRecorder()
+	router.ServeHTTP(exported, httptest.NewRequest(http.MethodGet, productPath+"/quotes.csv", nil))
+	rows, err := csv.NewReader(exported.Body).ReadAll()
+	if err != nil || len(rows) != 4 || len(rows[0]) < 20 || strings.Join(rows[0][17:20], ",") != "商品编号,SKU 序号,商品版本号" {
+		t.Fatalf("missing SKU identification columns: %v, %v", rows, err)
+	}
+	for i, row := range rows[1:] {
+		if row[17] != productID || row[18] != strconv.Itoa(i+1) || row[19] != currentRevision {
+			t.Fatalf("wrong product or SKU for row %d: %v", i+1, row)
+		}
+		if i == 1 {
+			if row[1] != "B" || row[12] != "" || row[16] != "待配置装箱数" {
+				t.Fatalf("missing unpriced SKU: %v", row)
+			}
+			continue
+		}
+		matched := get("&skuNumber="+row[18]+"&revision="+row[19], http.StatusOK)
+		if row[1] != "A+1" || row[12] != matched.Quotes[0].Amounts.Display.Price {
+			t.Fatalf("CSV row does not match the selected duplicate: %v, %+v", row, matched)
+		}
 	}
 }
 
@@ -743,10 +770,17 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 		t.Helper()
 		exported := send("GET", path, "", nil, cookie, 200)
 		records, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(exported.Body.String(), "\ufeff"))).ReadAll()
-		if err != nil || len(records) != 5 || records[1][1] != "BOX+1" || records[3][1] != "BOX-2" ||
+		if err != nil || len(records) != 5 || len(records[0]) < 20 || records[1][1] != "BOX+1" || records[3][1] != "BOX-2" ||
 			records[1][7] != "coinbase" || records[1][9] != "true" || records[1][12] == "" || records[3][11] != secondCost ||
 			!strings.Contains(exported.Header().Get("Content-Disposition"), "attachment") {
 			t.Fatalf("expected quotes for both SKUs and both markets: %s, %v", exported.Body, err)
+		}
+		exportedRevision := strconv.FormatInt(item.Revision, 10)
+		for i, number := range []string{"1", "1", "2", "2"} {
+			row := records[i+1]
+			if row[18] != number || row[19] != exportedRevision {
+				t.Fatalf("expected SKU %s at revision %d across markets: %v", number, item.Revision, row)
+			}
 		}
 	}
 	versionedPath := csvPath + "?revision=" + version

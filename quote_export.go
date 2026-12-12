@@ -46,16 +46,17 @@ func (data *store) exportProductQuotes(ctx *gin.Context) {
 		"商品", "SKU 编码", "SKU 名称", "市场", "平台", "币种", "汇率（CNY/单位）", "汇率来源",
 		"最近成功同步（UTC）", "汇率已过期", "报价时间（UTC）", "采购成本（CNY）",
 		"建议标价（市场币种）", "折后售价（市场币种）", "预计利润（CNY）", "折后利润率（%）", "报价状态",
+		"商品编号", "SKU 序号", "商品版本号",
 	}); err != nil {
 		return
 	}
 	now := time.Now().UTC()
-	for _, entry := range item.SKUs {
+	for index := range item.SKUs {
 		if ctx.Request.Context().Err() != nil {
 			return
 		}
-		for _, result := range data.quoteSKU(item, entry, markets, now).Quotes {
-			if err := writer.Write(quoteCSVRow(item, entry, result, now)); err != nil {
+		for _, result := range data.quoteSKU(item, item.SKUs[index], markets, now).Quotes {
+			if err := writer.Write(quoteCSVRow(&item, index, result, now)); err != nil {
 				return
 			}
 		}
@@ -66,7 +67,8 @@ func (data *store) exportProductQuotes(ctx *gin.Context) {
 	}
 }
 
-func quoteCSVRow(item product, entry sku, result quote, now time.Time) []string {
+func quoteCSVRow(item *product, skuIndex int, result quote, now time.Time) []string {
+	entry := &item.SKUs[skuIndex]
 	profile, rate := result.Market, result.RateInfo
 	var exchange, syncedAt, price, discounted, profit, margin string
 	if profile.ExchangeRate != nil {
@@ -99,6 +101,7 @@ func quoteCSVRow(item product, entry sku, result quote, now time.Time) []string 
 		csvText(item.Name), csvText(entry.Code), csvText(entry.Name), csvText(profile.Name), csvText(profile.Platform),
 		profile.Currency, exchange, rate.Source, syncedAt, strconv.FormatBool(rate.Stale), now.Format(time.RFC3339),
 		strconv.FormatFloat(entry.Cost, 'f', -1, 64), price, discounted, profit, margin, status,
+		strconv.FormatInt(item.ID, 10), strconv.Itoa(skuIndex + 1), strconv.FormatInt(item.Revision, 10),
 	}
 }
 
