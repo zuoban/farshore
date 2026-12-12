@@ -37,10 +37,10 @@ func TestMigrateMarketFixedFee(t *testing.T) {
 	if _, err := data.db.Exec(`
 		ALTER TABLE markets DROP COLUMN fixed_fee_pending;
 		INSERT INTO exchange_rates(currency, manual_rate, synced_rate, auto_sync) VALUES
-			('USD', 7, 8, 1), ('JPY', NULL, NULL, 1);
+			('USD', 8, 7, 1), ('JPY', NULL, NULL, 1);
 		INSERT INTO markets(id, name, platform, currency, fee_percent, fixed_fee, margin, decimals) VALUES
-			(1, '01', '商店', 'USD', 0, 1.5, 0, 2),
-			(2, '02', '商店', 'JPY', 0, 100, 0, 0),
+			(1, '01', '商店', 'USD', 0, 1.10, 0, 2),
+			(2, '02', '商店', 'JPY', 0, 7, 0, 0),
 			(3, '03', '商店', 'CNY', 0, 6, 0, 2);
 	`); err != nil {
 		t.Fatal(err)
@@ -60,14 +60,46 @@ func TestMigrateMarketFixedFee(t *testing.T) {
 			}
 		}
 	}
-	checkFees([3]float64{12, 0, 6}, true)
+	checkFees([3]float64{7.70, 0, 6}, true)
 	if err := data.recordRateSync(t.Context(), map[string]float64{"USD": 9, "JPY": 0.05}, 1); err != nil {
 		t.Fatal(err)
 	}
+	checkFees([3]float64{7.70, 0.35, 6}, false)
 	if err := initializeStore(data.db); err != nil {
 		t.Fatal(err)
 	}
-	checkFees([3]float64{12, 5, 6}, false)
+	checkFees([3]float64{7.70, 0.35, 6}, false)
+}
+
+func TestPendingFixedFeeQuotesAfterManualRate(t *testing.T) {
+	data, err := openStore(filepath.Join(t.TempDir(), "legacy.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { data.db.Close() })
+	if _, err := data.db.Exec(`
+		INSERT INTO exchange_rates(currency, auto_sync) VALUES ('USD', 1);
+		INSERT INTO markets(name, platform, currency, freight_rate, fee_percent, fixed_fee, fixed_fee_pending, margin, decimals) VALUES
+			('美国', 'A', 'USD', 0, 0, 0.10, 1, 0, 2),
+			('美国', 'B', 'USD', 0, 0, 0.001, 1, 0, 3);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := data.saveExchangeRate(t.Context(), &exchangeRate{Currency: "USD", ManualRate: new(7.0)}); err != nil {
+		t.Fatal(err)
+	}
+	profiles, err := data.markets(t.Context())
+	if err != nil || len(profiles) != 2 {
+		t.Fatalf("unexpected markets: %+v, %v", profiles, err)
+	}
+	volume := cartonVolume(dimensions{10, 10, 10})
+	for index, want := range []string{"1.10", "1.001"} {
+		profile := profiles[index]
+		amounts := calculateQuote(7, 1, volume, profile).Amounts
+		if amounts == nil || amounts.Display.Price != want {
+			t.Fatalf("platform %s: expected %s USD after fee conversion, got %+v", profile.Platform, want, amounts)
+		}
+	}
 }
 
 func TestMigrateProductFreight(t *testing.T) {

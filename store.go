@@ -872,10 +872,34 @@ const effectiveRateSQL = `CASE WHEN auto_sync=1 THEN COALESCE(synced_rate, manua
 
 // Pending fees retain their original market-currency amounts until a rate is available.
 func convertPendingFixedFees(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, `UPDATE markets SET fixed_fee=fixed_fee*rate, fixed_fee_pending=0
-		FROM (SELECT currency, `+effectiveRateSQL+` AS rate FROM exchange_rates) AS rates
-		WHERE fixed_fee_pending=1 AND markets.currency=rates.currency AND rate > 0`)
-	return err
+	type convertedFee struct {
+		id  int64
+		cny float64
+	}
+	var fees []convertedFee
+	err := eachRow(ctx, tx, `SELECT id, fixed_fee, rate FROM markets
+		JOIN (SELECT currency, `+effectiveRateSQL+` AS rate FROM exchange_rates) USING (currency)
+		WHERE fixed_fee_pending=1 AND rate > 0`, nil, func(row *sql.Rows) error {
+		var id int64
+		var fee, rate float64
+		if err := row.Scan(&id, &fee, &rate); err != nil {
+			return err
+		}
+		// A floating-point product just above a price boundary can raise the quote by one minor unit.
+		amount := decimal(fee)
+		amount.Mul(amount, decimal(rate))
+		fees = append(fees, convertedFee{id, floatValue(amount)})
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, fee := range fees {
+		if _, err := tx.ExecContext(ctx, `UPDATE markets SET fixed_fee=?, fixed_fee_pending=0 WHERE id=?`, fee.cny, fee.id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (data *store) exchangeRates(ctx context.Context) ([]exchangeRate, error) {
