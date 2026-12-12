@@ -629,7 +629,15 @@ input[readonly] { @apply tw:bg-raised; }
 #product-logistics, #product-skus { @apply tw:col-span-full; }
 
 .product-form-footer {
+  anchor-name: --product-footer;
   @apply tw:sticky tw:z-1 tw:bottom-2 tw:mt-4 tw:py-3 tw:px-4 tw:shadow-overlay;
+}
+
+#workspace:has(#product-editor:not([hidden]) #product-form:not([hidden])) ~ #notifications [data-sonner-toaster] {
+  /* Leave room for the footer and page padding on browsers without anchor positioning. */
+  @apply tw:bottom-36!;
+  position-anchor: --product-footer;
+  bottom: calc(anchor(top) + 12px) !important;
 }
 
 .product-form-actions { @apply tw:flex tw:flex-wrap tw:items-center tw:gap-2; }
