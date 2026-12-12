@@ -477,7 +477,24 @@ func (data *store) productQuotes(ctx *gin.Context) {
 	if !ok {
 		return
 	}
-	result, err := data.quotesForSKU(ctx.Request.Context(), id, ctx.Query("sku"))
+	selection := quoteSelection{code: ctx.Query("sku")}
+	if raw, supplied := ctx.GetQuery("skuNumber"); supplied {
+		number, err := strconv.Atoi(raw)
+		if err != nil || number < 1 {
+			badRequest(ctx, errors.New("SKU 序号须为正整数"))
+			return
+		}
+		selection.number = number
+	}
+	if raw, supplied := ctx.GetQuery("revision"); supplied || selection.number != 0 {
+		revision, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || revision < 1 {
+			ctx.JSON(http.StatusPreconditionRequired, gin.H{"error": "请先读取最新商品，按序号报价时须提供其版本号"})
+			return
+		}
+		selection.revision = revision
+	}
+	result, err := data.quotesForSKU(ctx.Request.Context(), id, selection)
 	if err != nil {
 		storageError(ctx, err)
 		return

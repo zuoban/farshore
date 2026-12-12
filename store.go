@@ -426,6 +426,7 @@ type productListItem struct {
 	CategoryID int64         `json:"categoryId"`
 	Category   string        `json:"category"`
 	UpdatedAt  int64         `json:"updatedAt"`
+	Revision   int64         `json:"revision"`
 	CoverID    int64         `json:"coverId"`
 	SKUs       []skuListItem `json:"skus"`
 }
@@ -438,11 +439,11 @@ func (data *store) productList(ctx context.Context) ([]productListItem, error) {
 	defer tx.Rollback()
 	items := make([]productListItem, 0)
 	positions := make(map[int64]int)
-	if err := eachRow(ctx, tx, `SELECT p.id, p.name, COALESCE(p.category_id, 0), COALESCE(c.name, ''), p.updated_at,
+	if err := eachRow(ctx, tx, `SELECT p.id, p.name, COALESCE(p.category_id, 0), COALESCE(c.name, ''), p.updated_at, p.revision,
 		COALESCE((SELECT id FROM images WHERE product_id=p.id AND position >= 0), 0)
 		FROM products p LEFT JOIN categories c ON c.id=p.category_id ORDER BY p.updated_at DESC, p.id DESC`, nil, func(rows *sql.Rows) error {
 		item := productListItem{SKUs: []skuListItem{}}
-		if err := rows.Scan(&item.ID, &item.Name, &item.CategoryID, &item.Category, &item.UpdatedAt, &item.CoverID); err != nil {
+		if err := rows.Scan(&item.ID, &item.Name, &item.CategoryID, &item.Category, &item.UpdatedAt, &item.Revision, &item.CoverID); err != nil {
 			return err
 		}
 		positions[item.ID] = len(items)
@@ -475,15 +476,23 @@ type skuQuotes struct {
 	Quotes         []quote `json:"quotes"`
 }
 
-func (data *store) quotesForSKU(ctx context.Context, id int64, code string) (skuQuotes, error) {
+type quoteSelection struct {
+	code     string
+	number   int // One-based within a saved product. Zero keeps the first exact code match.
+	revision int64
+}
+
+func (data *store) quotesForSKU(ctx context.Context, id int64, selection quoteSelection) (skuQuotes, error) {
 	item, profiles, err := data.quoteInputs(ctx, id)
 	if err != nil {
 		return skuQuotes{}, err
 	}
-	now := time.Now()
-	for _, entry := range item.SKUs {
-		if entry.Code == code {
-			return data.quoteSKU(item, entry, profiles, now), nil
+	if selection.revision != 0 && selection.revision != item.Revision {
+		return skuQuotes{}, errProductConflict
+	}
+	for i, entry := range item.SKUs {
+		if entry.Code == selection.code && (selection.number == 0 || selection.number == i+1) {
+			return data.quoteSKU(item, entry, profiles, time.Now()), nil
 		}
 	}
 	return skuQuotes{}, sql.ErrNoRows

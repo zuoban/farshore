@@ -144,6 +144,68 @@ func TestWorkspaceSwitch(t *testing.T) {
 	}
 }
 
+func TestProductQuotesLegacyDuplicateCodes(t *testing.T) {
+	data, err := openStore(filepath.Join(t.TempDir(), "catalog.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { data.db.Close() })
+	router, err := newRouter(data, newAccess("", false), &exchangeRates{data: data}, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := product{Name: "收纳盒", Logistics: logistics{Carton: dimensions{60, 40, 50}, UnitsPerCarton: 20}, SKUs: []sku{
+		{Code: "A+1", Name: "白色", Cost: 25},
+		{Code: "B", Name: "灰色", Cost: 30},
+		{Code: "A+1", Name: "蓝色", Cost: 40, Overrides: logisticsOverrides{UnitsPerCarton: new(10)}},
+	}}
+	if err := data.saveProduct(t.Context(), &item, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	profile := market{Name: "国内", Platform: "商城", Currency: "CNY", FreightRate: new(500.0), Decimals: 2}
+	if err := data.saveMarket(t.Context(), &profile); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/products/" + strconv.FormatInt(item.ID, 10) + "/quotes?sku=A%2B1"
+	get := func(query string, status int) skuQuotes {
+		t.Helper()
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path+query, nil))
+		if response.Code != status {
+			t.Fatalf("%s: got %d, want %d: %s", query, response.Code, status, response.Body)
+		}
+		var result skuQuotes
+		if status == http.StatusOK {
+			if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || len(result.Quotes) != 1 || result.Quotes[0].Amounts == nil {
+				t.Fatalf("expected one quote: %s, %v", response.Body, err)
+			}
+		}
+		return result
+	}
+	revision := "&revision=" + strconv.FormatInt(item.Revision, 10)
+	if first := get("", 200); first.PurchaseCost != 25 || first.Quotes[0].Amounts.Display.Price != "28.00" {
+		t.Fatalf("code-only quote lost the first SKU: %+v", first)
+	}
+	third := get("&skuNumber=3"+revision, 200)
+	if third.PurchaseCost != 40 || third.UnitsPerCarton != 10 || third.Quotes[0].Amounts.Display.Price != "46.00" {
+		t.Fatalf("expected the selected SKU's cost and packing: %+v", third)
+	}
+	get("&skuNumber=2"+revision, 404)
+	get("&skuNumber=4"+revision, 404)
+	get("&skuNumber=0"+revision, 400)
+	get("&skuNumber=bad"+revision, 400)
+	get("&skuNumber=3", 428)
+	get("&skuNumber=3&revision=0", 428)
+	item.SKUs[0], item.SKUs[2] = item.SKUs[2], item.SKUs[0]
+	if err := data.saveProduct(t.Context(), &item, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	get("&skuNumber=3"+revision, 409)
+	if current := get("&skuNumber=3&revision="+strconv.FormatInt(item.Revision, 10), 200); current.PurchaseCost != 25 {
+		t.Fatalf("expected the new order after reloading: %+v", current)
+	}
+}
+
 func TestCatalogAccessAndPersistence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "catalog.sqlite")
 	data, err := openStore(path)
@@ -334,7 +396,8 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	summary := send("GET", "/api/products?summary=1", "", nil, cookie, 200)
 	var summaries []productListItem
 	if err := json.Unmarshal(summary.Body.Bytes(), &summaries); err != nil || len(summaries) != 1 ||
-		summaries[0].CoverID != item.Images[0] || len(summaries[0].SKUs) != 2 || summaries[0].SKUs[1].Code != item.SKUs[1].Code ||
+		summaries[0].Revision != item.Revision || summaries[0].CoverID != item.Images[0] ||
+		len(summaries[0].SKUs) != 2 || summaries[0].SKUs[1].Code != item.SKUs[1].Code ||
 		summaries[0].SKUs[0].Cost != item.SKUs[0].Cost || summaries[0].SKUs[1].Cost != item.SKUs[1].Cost || strings.Contains(summary.Body.String(), `"logistics"`) {
 		t.Fatalf("expected a lightweight product summary: %s, %v", summary.Body, err)
 	}

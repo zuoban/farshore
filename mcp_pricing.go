@@ -131,6 +131,6 @@ func (data *store) quoteMCPSKU(ctx context.Context, input skuLookup) (skuQuotes,
 	if err := validMCPID(input.ProductID); err != nil {
 		return skuQuotes{}, err
 	}
-	result, err := data.quotesForSKU(ctx, input.ProductID, input.SKUCode)
+	result, err := data.quotesForSKU(ctx, input.ProductID, quoteSelection{code: input.SKUCode})
 	return result, mcpStorageError(err)
 }

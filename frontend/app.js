@@ -2,7 +2,7 @@ import { createElement, createRef } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { Toaster, toast } from "sonner";
-import { Catalog } from "./catalog.jsx";
+import { Catalog, quoteChoices, skuOptionText } from "./catalog.jsx";
 import { CategoryList } from "./category-list.jsx";
 import { bindCatalogValidation, catalogPicker, closeCatalogPicker, mountCatalogPicker } from "./catalog-picker.jsx";
 import { badgeProps } from "./components/ui/badge.jsx";
@@ -153,7 +153,7 @@ const mcpState = { source: "", token: "", pendingMethod: "", failed: false, sequ
 const state = {
   products: [], categories: [], markets: [], rates: [], view: "products", canonicalHash: "#products",
   categoryId: 0, marketId: 0, rateRequest: 0, syncingRates: false, productRequest: 0, categoryRequest: 0,
-  productImages: new Map(), selectedProduct: 0, selectedSKU: "", quoteRequest: 0,
+  productImages: new Map(), selectedProduct: 0, quoteQuery: "", quoteRequest: 0,
 };
 const dates = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium" });
 
@@ -162,14 +162,6 @@ function node(tag, value, className) {
   if (value !== undefined) element.textContent = value;
   if (className) element.className = className;
   return element;
-}
-
-function skuOptionText({ code, name }) {
-  return name === code ? code : `${code} · ${name}`;
-}
-
-function skuOption(sku) {
-  return new Option(skuOptionText(sku), sku.code);
 }
 
 function message(element, value = "") {
@@ -295,7 +287,7 @@ async function showLogin() {
   state.markets = [];
   state.rates = [];
   state.selectedProduct = 0;
-  state.selectedSKU = "";
+  state.quoteQuery = "";
   resetOrderProfit();
   resetPurchases();
   categoriesRoot.render(null);
@@ -661,9 +653,9 @@ function renderProducts() {
     },
     onExport: transferProducts,
     onCopy: copyProduct,
-    onQuote(id, code) {
+    onQuote(id, query) {
       state.selectedProduct = id;
-      state.selectedSKU = code;
+      state.quoteQuery = query;
       location.hash = "pricing";
     },
   }));
@@ -758,29 +750,31 @@ function renderPricing() {
   byId("pricing-content").hidden = !item;
   if (!item) {
     closeCatalogPicker();
+    state.selectedProduct = 0;
     state.quoteRequest++;
     return;
   }
+  if (state.selectedProduct !== item.id) state.quoteQuery = "";
   state.selectedProduct = item.id;
-  const entry = item.skus.find((candidate) => candidate.code === state.selectedSKU) || item.skus[0];
-  state.selectedSKU = entry?.code ?? "";
+  const choices = quoteChoices(item);
   quoteProduct.replaceChildren(...state.products.map((product) => new Option(product.name, product.id)));
   quoteProduct.value = item.id;
-  quoteSKU.replaceChildren(...item.skus.map(skuOption));
-  quoteSKU.value = state.selectedSKU;
-  quoteSKU.disabled = !entry;
+  quoteSKU.replaceChildren(...choices.map(({ title, query }) => new Option(title, query)));
+  if (state.quoteQuery) quoteSKU.value = state.quoteQuery;
+  quoteSKU.disabled = !choices.length;
   catalogPicker(quoteProduct).render();
   catalogPicker(quoteSKU).render();
-  if (!entry) {
+  if (!quoteSKU.value) {
     state.quoteRequest++;
     byId("quote-results").hidden = true;
-    alertMessage(byId("quote-status"), "该商品没有可报价的 SKU");
+    alertMessage(byId("quote-status"), choices.length ? "商品规格已更新，请重新选择 SKU" : "该商品没有可报价的 SKU");
     return;
   }
-  loadQuotes(item.id, entry.code);
+  state.quoteQuery = quoteSKU.value;
+  loadQuotes(item.id, state.quoteQuery);
 }
 
-async function loadQuotes(id, code, refresh = false) {
+async function loadQuotes(id, query, refresh = false) {
   const sequence = ++state.quoteRequest;
   const status = byId("quote-status");
   const results = byId("quote-results");
@@ -790,7 +784,7 @@ async function loadQuotes(id, code, refresh = false) {
   }
   results.setAttribute("aria-busy", "true");
   try {
-    const { cartonCbm, unitsPerCarton, purchaseCost, quotes } = await request(`/products/${id}/quotes?${new URLSearchParams({ sku: code })}`);
+    const { cartonCbm, unitsPerCarton, purchaseCost, quotes } = await request(`/products/${id}/quotes?${query}`);
     if (sequence !== state.quoteRequest) return;
     byId("quote-cbm").textContent = numbers.format(cartonCbm);
     byId("quote-units").textContent = unitsPerCarton > 0 ? numbers.format(unitsPerCarton) : "—";
@@ -804,6 +798,10 @@ async function loadQuotes(id, code, refresh = false) {
   } catch (error) {
     if (sequence === state.quoteRequest) {
       alertMessage(status, error.message, "destructive");
+      if (error.status === 409) {
+        results.hidden = true;
+        refreshProducts();
+      }
     }
   } finally {
     if (sequence === state.quoteRequest) results.removeAttribute("aria-busy");
@@ -834,7 +832,7 @@ function renderLineSKUs(line, selectSingle = false) {
   replaceSelectOptions(select, [
     new Option(item ? "选择 SKU" : "先选择商品", ""),
     ...skus.map((sku) => {
-      const option = skuOption(sku);
+      const option = new Option(skuOptionText(sku), sku.code);
       option.dataset.unitsPerCarton = sku.unitsPerCarton;
       return option;
     }),
@@ -2239,8 +2237,8 @@ function productSort(left, right) {
 }
 
 function updateProductSummary(item) {
-  const { id, name, categoryId, category, updatedAt } = item;
-  const summary = { id, name, categoryId, category, updatedAt, coverId: item.images[0] ?? 0,
+  const { id, name, categoryId, category, updatedAt, revision } = item;
+  const summary = { id, name, categoryId, category, updatedAt, revision, coverId: item.images[0] ?? 0,
     skus: item.skus.map(({ code, name, cost, overrides }) => ({
       code, name, cost, unitsPerCarton: overrides?.unitsPerCarton ?? item.logistics.unitsPerCarton,
     })) };
@@ -2431,7 +2429,7 @@ function mutateProduct(mutation, success, selectForPricing = false) {
     if (editor === productEditor) {
       if (selectForPricing && editor.returnHref === "#pricing") {
         state.selectedProduct = item.id;
-        state.selectedSKU = "";
+        state.quoteQuery = "";
       }
       if (location.hash === `#${editor.hash}`) {
         returnToProductList();
@@ -2687,12 +2685,12 @@ async function logout() {
 
 quoteProduct.addEventListener("change", () => {
   state.selectedProduct = Number(quoteProduct.value);
-  state.selectedSKU = "";
+  state.quoteQuery = "";
   renderPricing();
 });
 quoteSKU.addEventListener("change", () => {
-  state.selectedSKU = quoteSKU.value;
-  loadQuotes(state.selectedProduct, state.selectedSKU);
+  state.quoteQuery = quoteSKU.value;
+  loadQuotes(state.selectedProduct, state.quoteQuery);
 });
 byId("add-profit-line").addEventListener("click", () => {
   const line = addProfitLine();
@@ -2853,8 +2851,8 @@ window.setInterval(() => {
   if (workspace.hidden || document.hidden) return;
   if (state.view === "markets") refreshPendingFixedFees();
   if (state.view === "rates") refreshRates();
-  if (state.view === "pricing" && state.selectedProduct && state.selectedSKU) {
-    loadQuotes(state.selectedProduct, state.selectedSKU, true);
+  if (state.view === "pricing" && state.selectedProduct && quoteSKU.value) {
+    loadQuotes(state.selectedProduct, quoteSKU.value, true);
   }
 }, 60 * 1000);
 mountImageUpload(coverUpload);

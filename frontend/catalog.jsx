@@ -30,10 +30,11 @@ function catalogEntries(products, categories, query) {
       continue;
     }
     const required = remaining.length ? remaining : terms;
-    const matches = product.skus.filter((sku) => {
+    const matches = [];
+    product.skus.forEach((sku, index) => {
       const code = sku.code.toLowerCase();
       const variant = sku.name.toLowerCase();
-      return required.every((term) => code.includes(term) || variant.includes(term));
+      if (required.every((term) => code.includes(term) || variant.includes(term))) matches.push(index);
     });
     if (matches.length) entries.push({ product, category, matches });
   }
@@ -58,21 +59,43 @@ function LabeledCell({ label, numeric, children }) {
   );
 }
 
-function SKUChoice({ product, matches, code, setCode }) {
-  if (!matches) return numbers.format(product.skus.length);
+export function skuOptionText({ code, name }) {
+  return name === code ? code : `${code} · ${name}`;
+}
+
+export function quoteChoices({ skus, revision }, indices) {
+  // Count across the saved product, even when a search narrows the results to one SKU.
+  const counts = new Map();
+  for (const { code } of skus) counts.set(code, (counts.get(code) ?? 0) + 1);
+  function choice(index) {
+    const sku = skus[index];
+    const params = new URLSearchParams({ sku: sku.code });
+    const repeated = counts.get(sku.code) > 1;
+    if (repeated) {
+      params.set("skuNumber", index + 1);
+      params.set("revision", revision);
+    }
+    const prefix = repeated ? `${index + 1}. ` : "";
+    return { sku, prefix, title: prefix + skuOptionText(sku), query: params.toString() };
+  }
+  return indices ? indices.map(choice) : skus.map((_, index) => choice(index));
+}
+
+function SKUChoice({ product, choices, choice, onPick }) {
+  if (!choices) return numbers.format(product.skus.length);
   return (
     <div className="catalog-match">
-      <small>匹配 SKU · {matches.length} / {product.skus.length}</small>
-      {matches.length === 1 ? (
+      <small>匹配 SKU · {choices.length} / {product.skus.length}</small>
+      {choices.length === 1 ? (
         <span>
-          <span className="ledger-code">{matches[0].code}</span>
-          {matches[0].name !== matches[0].code && ` · ${matches[0].name}`}
+          <span className="ledger-code">{choice.prefix}{choice.sku.code}</span>
+          {choice.sku.name !== choice.sku.code && ` · ${choice.sku.name}`}
         </span>
       ) : (
-        <NativeSelect aria-label={`${product.name}：选择要定价的 SKU`} value={code} onChange={(event) => setCode(event.target.value)}>
+        <NativeSelect aria-label={`${product.name}：选择要定价的 SKU`} value={choice?.query ?? ""} onChange={(event) => onPick(event.target.value)}>
           <NativeSelectOption value="" disabled>选择要定价的 SKU</NativeSelectOption>
-          {matches.map((sku) => (
-            <NativeSelectOption key={sku.code} value={sku.code}>{sku.code}{sku.name !== sku.code && ` · ${sku.name}`}</NativeSelectOption>
+          {choices.map(({ query, title }) => (
+            <NativeSelectOption key={query} value={query}>{title}</NativeSelectOption>
           ))}
         </NativeSelect>
       )}
@@ -80,13 +103,25 @@ function SKUChoice({ product, matches, code, setCode }) {
   );
 }
 
+function selectedQuoteChoice(choices, picked, query) {
+  if (choices.length === 1) return choices[0];
+  if (picked) return choices.find((item) => item.query === picked);
+  let exact;
+  for (const choice of choices) {
+    if (choice.sku.code.toLowerCase() !== query) continue;
+    if (exact) return;
+    exact = choice;
+  }
+  return exact;
+}
+
 function ProductRow({ entry, query, imageURL, selected, onSelect, onCopy, onQuote }) {
   const { product, category, matches } = entry;
   const checkboxId = useId();
-  const [pickedCode, setCode] = useState("");
-  const defaultCode = matches?.length === 1 ? matches[0].code : matches?.find((sku) => sku.code.toLowerCase() === query)?.code;
-  const code = (matches?.some((sku) => sku.code === pickedCode) ? pickedCode : defaultCode) ?? "";
-  const canQuote = !matches || Boolean(code);
+  const [picked, setPicked] = useState("");
+  const choices = matches && quoteChoices(product, matches);
+  const choice = choices && selectedQuoteChoice(choices, picked, query);
+  const canQuote = !choices || Boolean(choice);
   return (
     <TableRow role="row" data-state={selected ? "selected" : undefined}>
       <TableHead role="rowheader" scope="row" className="row-heading">
@@ -104,7 +139,7 @@ function ProductRow({ entry, query, imageURL, selected, onSelect, onCopy, onQuot
       <LabeledCell label="分类">
         <span className="tw:text-body tw:wrap-anywhere">{category || "未分类"}</span>
       </LabeledCell>
-      <LabeledCell label="SKU" numeric><SKUChoice product={product} matches={matches} code={code} setCode={setCode} /></LabeledCell>
+      <LabeledCell label="SKU" numeric><SKUChoice product={product} choices={choices} choice={choice} onPick={setPicked} /></LabeledCell>
       <LabeledCell label="最近更新">
         <time dateTime={new Date(product.updatedAt).toISOString()}>{dates.format(product.updatedAt)}</time>
       </LabeledCell>
@@ -113,8 +148,8 @@ function ProductRow({ entry, query, imageURL, selected, onSelect, onCopy, onQuot
         <Button type="button" size="sm" variant="ghost" busyIndicator aria-label={`复制 ${product.name}`}
           onClick={(event) => onCopy(product.id, event.currentTarget)}>复制</Button>
         <Button type="button" size="sm" variant="ghost" className="catalog-quote" disabled={!canQuote}
-          aria-label={canQuote ? `查看 ${product.name}${code ? ` ${code}` : ""} 的定价` : `请先选择 ${product.name} 要定价的 SKU`}
-          onClick={() => onQuote(product.id, code)}>定价</Button>
+          aria-label={canQuote ? `查看 ${product.name}${choice ? ` ${choice.title}` : ""} 的定价` : `请先选择 ${product.name} 要定价的 SKU`}
+          onClick={() => onQuote(product.id, choice?.query ?? "")}>定价</Button>
       </TableCell>
     </TableRow>
   );
