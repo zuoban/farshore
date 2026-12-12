@@ -205,19 +205,25 @@ func (data *store) getPurchaseOrder(ctx *gin.Context) {
 	if !ok {
 		return
 	}
-	request := ctx.Request.Context()
-	tx, err := data.db.BeginTx(request, nil)
-	if err != nil {
-		storageError(ctx, err)
-		return
-	}
-	defer tx.Rollback()
-	item, err := readPurchaseOrder(request, tx, id)
+	item, err := data.purchaseOrder(ctx.Request.Context(), id)
 	if err != nil {
 		storageError(ctx, err)
 		return
 	}
 	ctx.JSON(http.StatusOK, item)
+}
+
+func (data *store) purchaseOrder(ctx context.Context, id int64) (purchaseOrder, error) {
+	tx, err := data.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return purchaseOrder{}, err
+	}
+	defer tx.Rollback()
+	item, err := readPurchaseOrder(ctx, tx, id)
+	if err != nil {
+		return purchaseOrder{}, err
+	}
+	return item, tx.Commit()
 }
 
 func readPurchaseLineImage(ctx context.Context, tx *sql.Tx, id int64, line int) (upload, error) {

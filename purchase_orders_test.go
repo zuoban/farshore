@@ -75,14 +75,7 @@ func TestPurchaseOrderGroupsProductsInDetailsAndExcel(t *testing.T) {
 	}
 	checkOrder := func(wantCodes string, wantNumbers string) {
 		t.Helper()
-		tx, err := data.db.BeginTx(t.Context(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		order, err := readPurchaseOrder(t.Context(), tx, id)
-		if rollbackErr := tx.Rollback(); rollbackErr != nil {
-			t.Fatal(rollbackErr)
-		}
+		order, err := data.purchaseOrder(t.Context(), id)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -443,6 +436,46 @@ func savePurchaseWithPhotos(t *testing.T, data *store, codes ...string) (int64, 
 		t.Fatal(err)
 	}
 	return id, item, images
+}
+
+type purchaseDetailResponse struct {
+	*httptest.ResponseRecorder
+	beforeWrite func()
+}
+
+func (w purchaseDetailResponse) WriteHeader(status int) {
+	w.beforeWrite()
+	w.ResponseRecorder.WriteHeader(status)
+}
+
+func TestPurchaseOrderListDuringDetailResponse(t *testing.T) {
+	data, err := openStore(filepath.Join(t.TempDir(), "orders.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { data.db.Close() })
+	router, err := newRouter(data, newAccess("", false), &exchangeRates{data: data}, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _, _ := savePurchaseWithPhotos(t, data, "BOX")
+	const path = "/api/purchase-orders"
+	for _, test := range []struct {
+		id     int64
+		status int
+	}{{id, http.StatusOK}, {id + 1, http.StatusNotFound}} {
+		list := httptest.NewRecorder()
+		// Simulate a slow client by holding the detail response until a second request finishes.
+		detail := purchaseDetailResponse{httptest.NewRecorder(), func() {
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			router.ServeHTTP(list, httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil))
+		}}
+		router.ServeHTTP(detail, httptest.NewRequest(http.MethodGet, fmt.Sprintf("%s/%d", path, test.id), nil))
+		if detail.Code != test.status || list.Code != http.StatusOK || !strings.Contains(list.Body.String(), `"totalCents":"100"`) {
+			t.Fatalf("detail %d returned %d, list returned %d: %s", test.id, detail.Code, list.Code, list.Body)
+		}
+	}
 }
 
 func TestPurchaseOrderMixedLineEdits(t *testing.T) {
