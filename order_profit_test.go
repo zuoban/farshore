@@ -40,7 +40,10 @@ func TestOrderProfit(t *testing.T) {
 	cookie := send("/api/session", []byte(`{"code":"test-code"}`), nil, http.StatusNoContent).Result().Cookies()[0]
 
 	defaults := logistics{Weight: 0.2, Package: dimensions{15, 10, 5}, Carton: dimensions{60, 40, 50}, UnitsPerCarton: 20}
-	first := product{Name: "收纳盒", Logistics: defaults, SKUs: []sku{{Code: "BLUE", Name: "蓝色", Cost: 25}}}
+	first := product{Name: "收纳盒", Logistics: defaults, SKUs: []sku{
+		{Code: "BLUE", Name: "蓝色", Cost: 25},
+		{Code: `红色 "大号"`, Name: "红色", Cost: 15, Overrides: logisticsOverrides{UnitsPerCarton: new(30)}},
+	}}
 	second := product{Name: "整理袋", Logistics: defaults, SKUs: []sku{{
 		Code: "BLUE", Name: "蓝色", Cost: 12.35,
 		Overrides: logisticsOverrides{Carton: &dimensions{120, 40, 50}, UnitsPerCarton: new(10)},
@@ -92,6 +95,34 @@ func TestOrderProfit(t *testing.T) {
 	check(input, orderProfitResult{
 		ExchangeRate: 7, RateInfo: quoteRateInfo{Source: "manual"}, ReceivedCNY: 210, TotalCostCNY: 144, ProfitCNY: 66,
 		Items: []orderProfitLine{{30, 60}, {26.35, 79.05}},
+	})
+
+	// Repeated SKU lines keep their own quantities and the submitted order.
+	mixed := input
+	mixed.Items = []orderProfitItem{
+		{second.ID, "BLUE", 1}, {first.ID, `红色 "大号"`, 3}, {first.ID, "BLUE", 2}, {second.ID, "BLUE", 2},
+	}
+	check(mixed, orderProfitResult{
+		ExchangeRate: 7, RateInfo: quoteRateInfo{Source: "manual"}, ReceivedCNY: 210, TotalCostCNY: 201, ProfitCNY: 9,
+		Items: []orderProfitLine{{26.35, 26.35}, {19, 57}, {30, 60}, {26.35, 52.7}},
+	})
+	mixed.Items[1].ProductID = second.ID
+	if response := sendProfit(mixed, http.StatusBadRequest); !strings.Contains(response.Body.String(), "第 2 行") {
+		t.Fatalf("expected the missing SKU in the middle of the order: %s", response.Body)
+	}
+
+	// Older catalogs may only have packing counts. A later namesake must not
+	// add a second charge or replace the cost of the first matching SKU.
+	if _, err := data.db.Exec(`UPDATE products SET logistics='{"unitsPerCarton":20}' WHERE id=?`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := data.db.Exec(`INSERT INTO skus(product_id, position, code, name, cost, notes)
+		VALUES (?, 2, 'BLUE', '旧规格', 100, '')`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	check(input, orderProfitResult{
+		ExchangeRate: 7, RateInfo: quoteRateInfo{Source: "manual"}, ReceivedCNY: 210, TotalCostCNY: 138, ProfitCNY: 72,
+		Items: []orderProfitLine{{27, 54}, {26.35, 79.05}},
 	})
 
 	input.Received = nil

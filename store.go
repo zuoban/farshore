@@ -270,6 +270,7 @@ func initializeStore(db *sql.DB) error {
 		CREATE INDEX IF NOT EXISTS products_by_category ON products(category_id);
 		CREATE INDEX IF NOT EXISTS products_by_name ON products(name);
 		CREATE INDEX IF NOT EXISTS products_by_updated ON products(updated_at DESC, id DESC);
+		CREATE INDEX IF NOT EXISTS skus_by_product_code ON skus(product_id, code, position);
 		WITH ranked_gallery AS (
 			SELECT id, ROW_NUMBER() OVER (PARTITION BY product_id ORDER BY position, id) AS image_rank
 			FROM images WHERE position >= 0

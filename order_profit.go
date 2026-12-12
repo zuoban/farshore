@@ -3,11 +3,11 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -63,6 +63,19 @@ func (input orderProfitInput) validate() error {
 	return nil
 }
 
+// Keep one row per requested line, including repeated SKUs and missing matches.
+// Legacy products can have duplicate codes. Match the first SKU in catalog order.
+const orderProfitSKUsSQL = `SELECT line.key, s.cost,
+	CASE WHEN ?2 THEN COALESCE(json_extract(s.overrides, '$.carton'), json_extract(p.logistics, '$.carton'), '{}') END,
+	CASE WHEN ?2 THEN ` + skuUnitsPerCartonSQL + ` ELSE 0 END
+	FROM json_each(?1) AS line
+	LEFT JOIN skus s ON s.rowid=(
+		SELECT rowid FROM skus WHERE product_id=json_extract(line.value, '$.productId')
+		AND code=json_extract(line.value, '$.skuCode') ORDER BY position LIMIT 1
+	)
+	LEFT JOIN products p ON p.id=s.product_id
+	ORDER BY line.key`
+
 func (data *store) orderProfit(ctx context.Context, input orderProfitInput) (orderProfitResult, error) {
 	tx, err := data.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -97,7 +110,10 @@ func (data *store) orderProfit(ctx context.Context, input orderProfitInput) (ord
 		}
 	}
 
-	productsByID := make(map[int64]product)
+	items, err := json.Marshal(input.Items)
+	if err != nil {
+		return orderProfitResult{}, err
+	}
 	totalCost := decimal(input.ExtraCostCNY)
 	received := new(big.Rat).Mul(decimal(*input.Received), decimal(*effective))
 	result := orderProfitResult{
@@ -106,35 +122,35 @@ func (data *store) orderProfit(ctx context.Context, input orderProfitInput) (ord
 		ReceivedCNY:  floatValue(received),
 		Items:        make([]orderProfitLine, 0, len(input.Items)),
 	}
-	for index, line := range input.Items {
-		item, loaded := productsByID[line.ProductID]
-		if !loaded {
-			products, err := readProducts(ctx, tx, line.ProductID)
-			if err != nil {
-				return orderProfitResult{}, err
-			}
-			if len(products) > 0 {
-				item = products[0]
-			}
-			productsByID[line.ProductID] = item
+	err = eachRow(ctx, tx, orderProfitSKUsSQL, []any{string(items), profile.FreightRate != nil}, func(row *sql.Rows) error {
+		var index, unitsPerCarton int
+		var cost sql.NullFloat64
+		var cartonJSON sql.RawBytes
+		if err := row.Scan(&index, &cost, &cartonJSON, &unitsPerCarton); err != nil {
+			return err
 		}
-		skuIndex := slices.IndexFunc(item.SKUs, func(entry sku) bool { return entry.Code == line.SKUCode })
-		if skuIndex < 0 {
-			return orderProfitResult{}, fmt.Errorf("%w：第 %d 行的商品或 SKU 已不存在", errOrderProfitInput, index+1)
+		if !cost.Valid {
+			return fmt.Errorf("%w：第 %d 行的商品或 SKU 已不存在", errOrderProfitInput, index+1)
 		}
-		entry := item.SKUs[skuIndex]
-		unitCost := decimal(entry.Cost)
+		unitCost := decimal(cost.Float64)
 		if profile.FreightRate != nil {
-			values := entry.Overrides.apply(item.Logistics)
-			if values.UnitsPerCarton <= 0 {
-				return orderProfitResult{}, fmt.Errorf("%w：请检查第 %d 行 SKU 的装箱数", errOrderProfitInput, index+1)
+			if unitsPerCarton <= 0 {
+				return fmt.Errorf("%w：请检查第 %d 行 SKU 的装箱数", errOrderProfitInput, index+1)
 			}
-			unitCost.Add(unitCost, unitFreightCNY(values.UnitsPerCarton, cartonVolume(values.Carton), *profile.FreightRate))
+			var carton dimensions
+			if err := json.Unmarshal(cartonJSON, &carton); err != nil {
+				return err
+			}
+			unitCost.Add(unitCost, unitFreightCNY(unitsPerCarton, cartonVolume(carton), *profile.FreightRate))
 			unitCost.Add(unitCost, decimal(profile.FixedFee))
 		}
-		subtotal := new(big.Rat).Mul(unitCost, big.NewRat(int64(line.Quantity), 1))
+		subtotal := new(big.Rat).Mul(unitCost, big.NewRat(int64(input.Items[index].Quantity), 1))
 		totalCost.Add(totalCost, subtotal)
 		result.Items = append(result.Items, orderProfitLine{floatValue(unitCost), floatValue(subtotal)})
+		return nil
+	})
+	if err != nil {
+		return orderProfitResult{}, err
 	}
 	result.TotalCostCNY = floatValue(totalCost)
 	result.ProfitCNY = floatValue(new(big.Rat).Sub(received, totalCost))
