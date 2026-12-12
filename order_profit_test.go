@@ -62,7 +62,15 @@ func TestOrderProfit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sendProfit := func(input orderProfitInput, status int) *httptest.ResponseRecorder {
+	// Exercise both JSON numbers and the decimal strings submitted by the form.
+	type profitRequest struct {
+		Currency     string            `json:"currency"`
+		Received     any               `json:"received"`
+		MarketID     int64             `json:"marketId"`
+		ExtraCostCNY any               `json:"extraCostCny,omitempty"`
+		Items        []orderProfitItem `json:"items"`
+	}
+	sendProfit := func(input profitRequest, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		body, err := json.Marshal(input)
 		if err != nil {
@@ -70,7 +78,7 @@ func TestOrderProfit(t *testing.T) {
 		}
 		return send("/api/order-profit", body, cookie, status)
 	}
-	check := func(input orderProfitInput, want orderProfitResult) {
+	check := func(input profitRequest, want orderProfitResult) {
 		t.Helper()
 		response := sendProfit(input, http.StatusOK)
 		var actual orderProfitResult
@@ -86,9 +94,9 @@ func TestOrderProfit(t *testing.T) {
 	line := func(id int64, code string, quantity int) orderProfitItem {
 		return orderProfitItem{ProductID: id, SKUCode: code, Quantity: quantity}
 	}
-	input := orderProfitInput{
+	input := profitRequest{
 		Currency: "CNY",
-		Received: new(0.0),
+		Received: 0,
 		Items:    []orderProfitItem{line(first.ID, "BLUE", 2), line(second.ID, "BLUE", 3)},
 	}
 	check(input, orderProfitResult{
@@ -99,7 +107,45 @@ func TestOrderProfit(t *testing.T) {
 			{12.35, 37.05, orderProfitLineDisplay{"12.35000000", "37.05"}},
 		},
 	})
-	input.Currency, input.Received, input.MarketID, input.ExtraCostCNY = "USD", new(30.0), profile.ID, 4.95
+
+	// Converting either input through float64 first would add a cent to the
+	// displayed receipt or cost and change the profit in opposite directions.
+	precise := profitRequest{Currency: "CNY", Items: []orderProfitItem{line(first.ID, "BLUE", 1)}}
+	oneBox := []orderProfitLine{{25, 25, orderProfitLineDisplay{"25.00000000", "25.00"}}}
+	for _, amount := range []any{"30.00499999999999999", json.Number("30.00499999999999999")} {
+		precise.Received = amount
+		check(precise, orderProfitResult{
+			ExchangeRate: 1, RateInfo: quoteRateInfo{Source: "fixed"}, ReceivedCNY: 30.005, TotalCostCNY: 25, ProfitCNY: 5.005,
+			Display: orderProfitDisplay{"30.00", "25.00", "5.00"}, Items: oneBox,
+		})
+	}
+	for _, cost := range []any{".500499999999999999e1", json.Number("5.00499999999999999")} {
+		precise.Received, precise.ExtraCostCNY = 25, cost
+		check(precise, orderProfitResult{
+			ExchangeRate: 1, RateInfo: quoteRateInfo{Source: "fixed"}, ReceivedCNY: 25, TotalCostCNY: 30.005, ProfitCNY: -5.005,
+			Display: orderProfitDisplay{"25.00", "30.00", "-5.00"}, Items: oneBox,
+		})
+	}
+	precise.Received, precise.ExtraCostCNY = "001e12", json.Number("1e12")
+	check(precise, orderProfitResult{
+		ExchangeRate: 1, RateInfo: quoteRateInfo{Source: "fixed"}, ReceivedCNY: 1e12, TotalCostCNY: 1e12 + 25, ProfitCNY: -25,
+		Display: orderProfitDisplay{"1000000000000.00", "1000000000025.00", "-25.00"}, Items: oneBox,
+	})
+	// Even the smallest exponent allowed here moves an exact tie below half a cent.
+	precise.Received, precise.ExtraCostCNY = strings.Repeat("0", 506)+"25.005", json.Number("1e-999")
+	check(precise, orderProfitResult{
+		ExchangeRate: 1, RateInfo: quoteRateInfo{Source: "fixed"}, ReceivedCNY: 25.005, TotalCostCNY: 25, ProfitCNY: 0.005,
+		Display: orderProfitDisplay{"25.01", "25.00", "0.00"}, Items: oneBox,
+	})
+	for _, invalid := range []any{"", "1/2", "0x10", "1_000", "NaN", true, "1e-1000", strings.Repeat("0", 513),
+		json.Number("-1e-400"), "1000000000000.00001", json.Number("1000000000000.00001")} {
+		precise.Received, precise.ExtraCostCNY = invalid, 0
+		sendProfit(precise, http.StatusBadRequest)
+		precise.Received, precise.ExtraCostCNY = 0, invalid
+		sendProfit(precise, http.StatusBadRequest)
+	}
+
+	input.Currency, input.Received, input.MarketID, input.ExtraCostCNY = "USD", 30, profile.ID, 4.95
 	check(input, orderProfitResult{
 		ExchangeRate: 7, RateInfo: quoteRateInfo{Source: "manual"}, ReceivedCNY: 210, TotalCostCNY: 144, ProfitCNY: 66,
 		Display: orderProfitDisplay{"210.00", "144.00", "66.00"},
@@ -148,7 +194,7 @@ func TestOrderProfit(t *testing.T) {
 	})
 
 	// The third SKU has the same code as the first, but its own cost and packing.
-	numbered := orderProfitInput{Currency: "CNY", Received: new(300.0), MarketID: profile.ID, Items: []orderProfitItem{
+	numbered := profitRequest{Currency: "CNY", Received: 300, MarketID: profile.ID, Items: []orderProfitItem{
 		line(first.ID, "BLUE", 1),
 		{ProductID: first.ID, SKUCode: "BLUE", SKUNumber: 3, Revision: positiveIntInput(first.Revision), Quantity: 2},
 	}}
@@ -218,7 +264,7 @@ func TestOrderProfit(t *testing.T) {
 
 	input.Received = nil
 	sendProfit(input, http.StatusBadRequest)
-	input.Received, input.Currency = new(30.0), "JPY"
+	input.Received, input.Currency = 30, "JPY"
 	if response := sendProfit(input, http.StatusBadRequest); !strings.Contains(response.Body.String(), "维护 JPY 的汇率") {
 		t.Fatalf("expected a missing-rate error: %s", response.Body)
 	}
@@ -238,8 +284,8 @@ func TestOrderProfit(t *testing.T) {
 	if err := data.saveExchangeRate(t.Context(), &exchangeRate{Currency: "XTS", ManualRate: new(1_000_000.5)}); err != nil {
 		t.Fatal(err)
 	}
-	check(orderProfitInput{
-		Currency: "XTS", Received: new(100_000_000.01), Items: []orderProfitItem{line(item.ID, "S", 1), line(item.ID, "S", 1)},
+	check(profitRequest{
+		Currency: "XTS", Received: 100_000_000.01, Items: []orderProfitItem{line(item.ID, "S", 1), line(item.ID, "S", 1)},
 	}, orderProfitResult{
 		ExchangeRate: 1_000_000.5, RateInfo: quoteRateInfo{Source: "manual"},
 		ReceivedCNY: 100_000_050_010_000, TotalCostCNY: 0.01, ProfitCNY: 100_000_050_010_000,
@@ -254,8 +300,8 @@ func TestOrderProfit(t *testing.T) {
 	if err := data.saveMarket(t.Context(), &large); err != nil {
 		t.Fatal(err)
 	}
-	check(orderProfitInput{
-		Currency: "CNY", Received: new(0.0), MarketID: large.ID, Items: []orderProfitItem{line(item.ID, "S", 3)},
+	check(profitRequest{
+		Currency: "CNY", Received: 0, MarketID: large.ID, Items: []orderProfitItem{line(item.ID, "S", 3)},
 	}, orderProfitResult{
 		ExchangeRate: 1, RateInfo: quoteRateInfo{Source: "fixed"}, TotalCostCNY: 3e16, ProfitCNY: -3e16,
 		Display: orderProfitDisplay{"0.00", "30000000000000000.02", "-30000000000000000.02"},

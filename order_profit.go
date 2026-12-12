@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/http"
+	"regexp"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -17,11 +18,40 @@ const maxOrderProfitLines = 100
 
 var errOrderProfitInput = errors.New("订单利润输入无效")
 
+// Accept decimal form values such as .5 and JSON numbers. Bound the exponent
+// and the input length before SetString, which also accepts fractions and hex.
+var orderAmountPattern = regexp.MustCompile(`^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?0*\d{1,3})?$`)
+var maxOrderAmount = big.NewRat(1e12, 1)
+
+type orderAmount struct{ big.Rat }
+
+func (amount *orderAmount) UnmarshalJSON(raw []byte) error {
+	var text string
+	if raw[0] == '"' {
+		if err := json.Unmarshal(raw, &text); err != nil {
+			return err
+		}
+	} else {
+		text = string(raw)
+	}
+	if len(text) > 512 || !orderAmountPattern.MatchString(text) {
+		return errOrderProfitInput
+	}
+	if _, ok := amount.SetString(text); !ok {
+		return errOrderProfitInput
+	}
+	return nil
+}
+
+func (amount *orderAmount) valid() bool {
+	return amount.Sign() >= 0 && amount.Cmp(maxOrderAmount) <= 0
+}
+
 type orderProfitInput struct {
 	Currency     string            `json:"currency"`
-	Received     *float64          `json:"received"`
+	Received     *orderAmount      `json:"received"`
 	MarketID     int64             `json:"marketId"`
-	ExtraCostCNY float64           `json:"extraCostCny"`
+	ExtraCostCNY *orderAmount      `json:"extraCostCny"`
 	Items        []orderProfitItem `json:"items"`
 }
 
@@ -63,10 +93,10 @@ type orderProfitDisplay struct {
 }
 
 func (input orderProfitInput) validate() error {
-	if !currencyCode.MatchString(input.Currency) || input.Received == nil || !between(*input.Received, 0, 1e12) {
+	if !currencyCode.MatchString(input.Currency) || input.Received == nil || !input.Received.valid() {
 		return errors.New("请选择到账币种，并填写 0 到 1 万亿之间的到账金额")
 	}
-	if input.MarketID < 0 || !between(input.ExtraCostCNY, 0, 1e12) {
+	if input.MarketID < 0 || (input.ExtraCostCNY != nil && !input.ExtraCostCNY.valid()) {
 		return errors.New("请检查市场平台和订单额外成本")
 	}
 	if len(input.Items) == 0 || len(input.Items) > maxOrderProfitLines {
@@ -146,8 +176,11 @@ func (data *store) orderProfit(ctx context.Context, input orderProfitInput) (ord
 	if err != nil {
 		return orderProfitResult{}, err
 	}
-	totalCost := decimal(input.ExtraCostCNY)
-	received := new(big.Rat).Mul(decimal(*input.Received), decimal(*effective))
+	totalCost := new(big.Rat)
+	if input.ExtraCostCNY != nil {
+		totalCost.Set(&input.ExtraCostCNY.Rat)
+	}
+	received := new(big.Rat).Mul(&input.Received.Rat, decimal(*effective))
 	result := orderProfitResult{
 		ExchangeRate: *effective,
 		RateInfo:     rate.quoteInfo(effective, time.Now(), data.quoteRateMaxAge),

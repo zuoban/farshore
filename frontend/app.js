@@ -2848,9 +2848,9 @@ profitForm.addEventListener("submit", async (event) => {
       method: "POST",
       body: {
         currency: settlementCurrency,
-        received: received.valueAsNumber,
+        received: received.value,
         marketId: Number(marketId.value),
-        extraCostCny: extraCostCny.value === "" ? 0 : extraCostCny.valueAsNumber,
+        extraCostCny: extraCostCny.value || undefined,
         items: Array.from(profitLines.children, profitItem),
       },
     });
