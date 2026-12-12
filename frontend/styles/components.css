@@ -245,11 +245,13 @@ td.numeric, td.row-actions, td time { @apply tw:whitespace-nowrap; }
 
 .profit-line {
   @apply tw:grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(88px, .55fr) minmax(0, 1.25fr) auto;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(112px, .55fr) minmax(min-content, 1.25fr) auto;
   @apply tw:items-end tw:gap-y-3 tw:gap-x-4 tw:py-4 tw:px-6 tw:border-t tw:border-t-line;
 }
 
-.profit-line-costs { @apply tw:grid tw:grid-cols-2 tw:gap-3 tw:self-stretch tw:content-end tw:text-end; }
+.profit-line-costs { @apply tw:flex tw:flex-wrap tw:gap-3 tw:self-stretch tw:content-end tw:text-end; }
+
+.profit-line-costs > div { @apply tw:flex-auto tw:min-w-max; }
 
 .profit-line-costs dt { @apply tw:text-[12px] tw:text-muted; }
 
@@ -259,7 +261,18 @@ td.numeric, td.row-actions, td time { @apply tw:whitespace-nowrap; }
 
 #profit-status, .profit-metrics { @apply tw:mb-0; }
 
-.profit-metrics { @apply tw:mt-2; }
+.profit-metrics {
+  @apply tw:mt-2;
+  container-type: inline-size;
+}
+
+.profit-metrics dd span { font-size: clamp(14px, 5cqi, 1em); }
+
+@media (width > 480px) {
+  .profit-metrics { @apply tw:flex tw:flex-wrap tw:gap-px tw:bg-line; }
+  .profit-metrics > div { @apply tw:flex-auto tw:bg-surface; }
+  .profit-metrics > div + div { border-left: 0; }
+}
 
 #profit-total { @apply tw:bg-raised; }
 

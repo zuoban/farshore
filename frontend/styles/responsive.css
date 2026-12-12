@@ -4,12 +4,12 @@
   :where(#quote-table, #market-table) table { @apply tw:min-w-172; }
   .mcp-layout { @apply tw:grid-cols-1 tw:max-w-170; }
   .profit-fields { @apply tw:grid-cols-2; }
-  .profit-line { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(90px, .55fr) auto; }
+  .profit-line { grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(112px, .55fr) auto; }
   .profit-line-costs {
     grid-column: 1 / -2;
     @apply tw:row-start-2 tw:justify-self-start;
-    grid-template-columns: repeat(2, minmax(80px, auto));
   }
+  .profit-line-costs > div { @apply tw:min-w-20; }
   .profit-line > [data-remove-profit-line] { @apply tw:row-start-2; }
 }
 
@@ -141,8 +141,8 @@
     @apply tw:gap-3;
   }
   .profit-line { @apply tw:grid-cols-2; }
-  .profit-line-costs { @apply tw:col-auto tw:row-auto tw:justify-self-stretch tw:grid-cols-2; }
-  .profit-line > [data-remove-profit-line] { @apply tw:row-auto tw:justify-self-end; }
+  .profit-line-costs { @apply tw:col-span-full tw:row-auto tw:justify-self-stretch; }
+  .profit-line > [data-remove-profit-line] { @apply tw:justify-self-end; }
   .login-card { @apply tw:p-6; }
   [data-slot="dialog-content"].form-dialog-content { width: calc(100% - 16px); }
   .dialog-header, .dialog-footer, .dialog-body, .purchase-picker-tools { @apply tw:px-3; }
