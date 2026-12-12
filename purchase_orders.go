@@ -100,23 +100,38 @@ func (line purchaseLine) subtotalCents() int64 {
 	return (line.Quantity*line.UnitPrice10000 + 50) / 100
 }
 
+// Zero means the client omitted the snapshot revision. Keep invalid inputs
+// distinct so validate can identify the affected mark or line in the response.
+type snapshotRevision int64
+
+func (r *snapshotRevision) UnmarshalJSON(raw []byte) error {
+	value, err := strconv.ParseInt(string(raw), 10, 64)
+	// The decoder calls this method again for each repeated field.
+	if err != nil || value < 1 || *r != 0 {
+		*r = -1
+	} else {
+		*r = snapshotRevision(value)
+	}
+	return nil
+}
+
 type purchaseOrderInput struct {
 	Date                 string              `json:"date"`
 	Supplier             string              `json:"supplier"`
 	Notes                string              `json:"notes"`
 	ShippingMarkID       *int64              `json:"shippingMarkId,omitempty"` // Omitted: keep snapshot. Zero: remove.
-	ShippingMarkRevision *int64              `json:"shippingMarkRevision,omitempty"`
+	ShippingMarkRevision snapshotRevision    `json:"shippingMarkRevision,omitempty"`
 	Revision             int64               `json:"revision"`
 	Lines                []purchaseLineInput `json:"lines"`
 }
 
 type purchaseLineInput struct {
-	Number         int    `json:"number"`
-	ProductID      int64  `json:"productId"`
-	SKUCode        string `json:"skuCode"`
-	Revision       *int64 `json:"revision,omitempty"` // Product revision for a new line, independent of the order revision.
-	Quantity       int64  `json:"quantity"`
-	UnitPrice10000 *int64 `json:"unitPrice10000"`
+	Number         int              `json:"number"`
+	ProductID      int64            `json:"productId"`
+	SKUCode        string           `json:"skuCode"`
+	Revision       snapshotRevision `json:"revision,omitempty"` // Product revision for a new line, independent of the order revision.
+	Quantity       int64            `json:"quantity"`
+	UnitPrice10000 *int64           `json:"unitPrice10000"`
 }
 
 func validPurchaseDate(value string) bool {
@@ -136,8 +151,11 @@ func (input *purchaseOrderInput) validate(id int64) error {
 	if (id == 0 && input.Revision != 0) || (id != 0 && input.Revision < 1) {
 		return errors.New("采购单版本无效")
 	}
-	if input.ShippingMarkRevision != nil && (*input.ShippingMarkRevision < 1 || input.ShippingMarkID == nil || *input.ShippingMarkID < 1) {
-		return errors.New("唛头版本号须为正整数，且只能在选择唛头时提供")
+	if input.ShippingMarkRevision < 0 {
+		return errors.New("唛头版本号须为正整数，且不能重复提供")
+	}
+	if input.ShippingMarkRevision != 0 && (input.ShippingMarkID == nil || *input.ShippingMarkID < 1) {
+		return errors.New("只有选择具体唛头时才能提供唛头版本号")
 	}
 	if len(input.Lines) == 0 || len(input.Lines) > maxPurchaseLines {
 		return errors.New("每张采购单需要 1–100 条 SKU 明细")
@@ -151,11 +169,11 @@ func (input *purchaseOrderInput) validate(id int64) error {
 			if line.ProductID <= 0 || line.SKUCode == "" || !fits(line.SKUCode, 80) {
 				return fmt.Errorf("第 %d 行请选择商品和 SKU", index+1)
 			}
-			if line.Revision != nil && *line.Revision < 1 {
-				return fmt.Errorf("第 %d 行的商品版本号须为正整数", index+1)
+			if line.Revision < 0 {
+				return fmt.Errorf("第 %d 行的商品版本号须为正整数，且不能重复提供", index+1)
 			}
 		} else if id == 0 || line.Number < 1 || line.Number > maxPurchaseLines || seen[line.Number] ||
-			line.ProductID != 0 || line.SKUCode != "" || line.Revision != nil {
+			line.ProductID != 0 || line.SKUCode != "" || line.Revision != 0 {
 			return fmt.Errorf("第 %d 行的原采购明细无效", index+1)
 		} else {
 			seen[line.Number] = true
@@ -345,6 +363,12 @@ func (data *store) writePurchaseOrder(ctx *gin.Context) {
 	if !ok {
 		return
 	}
+	for _, name := range []string{"revision", "shippingMarkRevision"} {
+		if _, present := ctx.GetQuery(name); present {
+			badRequest(ctx, fmt.Errorf("保存采购单时请在 JSON 中提供 %s", name))
+			return
+		}
+	}
 	var input purchaseOrderInput
 	if err := readJSON(ctx, &input); err != nil {
 		badRequest(ctx, err)
@@ -435,7 +459,7 @@ func (data *store) savePurchaseOrder(ctx context.Context, id int64, input purcha
 	for index, entry := range input.Lines {
 		line, err := purchaseLineSnapshot(ctx, tx, entry, previous)
 		if errors.Is(err, sql.ErrNoRows) {
-			if entry.Revision != nil {
+			if entry.Revision != 0 {
 				return 0, fmt.Errorf("第 %d 行的%w", index+1, errPurchaseSKUConflict)
 			}
 			return 0, fmt.Errorf("%w：第 %d 行的商品或 SKU 已不存在，请重新选择", errPurchaseLine, index+1)
@@ -467,11 +491,11 @@ func (data *store) savePurchaseOrder(ctx context.Context, id int64, input purcha
 			_, err = tx.ExecContext(ctx, `DELETE FROM purchase_order_marks WHERE order_id=?`, id)
 		} else {
 			err = changed(tx.ExecContext(ctx, `INSERT INTO purchase_order_marks(order_id, mark_id, name, text)
-				SELECT ?, id, name, text FROM shipping_marks WHERE id=? AND revision=COALESCE(?, revision)
+				SELECT ?1, id, name, text FROM shipping_marks WHERE id=?2 AND (?3=0 OR revision=?3)
 				ON CONFLICT(order_id) DO UPDATE SET mark_id=excluded.mark_id, name=excluded.name, text=excluded.text`,
 				id, *selected, input.ShippingMarkRevision))
 			if errors.Is(err, sql.ErrNoRows) {
-				if input.ShippingMarkRevision != nil {
+				if input.ShippingMarkRevision != 0 {
 					return 0, errPurchaseMarkConflict
 				}
 				return 0, errPurchaseMark
@@ -546,7 +570,7 @@ func purchaseLineSnapshot(ctx context.Context, tx *sql.Tx, entry purchaseLineInp
 			return line, sql.ErrNoRows
 		}
 	} else if err := tx.QueryRowContext(ctx, `SELECT p.id, p.name, s.code, s.name, s.notes, `+skuUnitsPerCartonSQL+`
-		FROM skus s JOIN products p ON p.id=s.product_id AND p.revision=COALESCE(?, p.revision)
+		FROM skus s JOIN products p ON p.id=s.product_id AND (?1=0 OR p.revision=?1)
 		`+purchaseSKUFilterSQL, entry.Revision, entry.ProductID, entry.SKUCode).
 		Scan(&line.ProductID, &line.ProductName, &line.SKUCode, &line.SKUName, &line.SKUNotes, &line.UnitsPerCarton); err != nil {
 		return line, err

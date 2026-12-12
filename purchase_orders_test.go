@@ -207,6 +207,53 @@ func purchaseTestAPI(t *testing.T) (*store, func(method, path string, body any, 
 	return data, send
 }
 
+func TestPurchaseOrderInvalidSnapshotRevisions(t *testing.T) {
+	data, send := purchaseTestAPI(t)
+	const path = "/api/purchase-orders"
+	id, item, _ := savePurchaseWithPhotos(t, data, "BOX")
+	mark := shippingMark{Name: "马尼拉", Text: "MANILA"}
+	if err := data.saveShippingMark(t.Context(), &mark); err != nil {
+		t.Fatal(err)
+	}
+	orderPath := fmt.Sprintf("%s/%d", path, id)
+	before := send(http.MethodGet, orderPath, nil, http.StatusOK)
+	beforeList := send(http.MethodGet, path, nil, http.StatusOK)
+	// Use raw JSON to distinguish omitted, null and repeated fields.
+	payload := func(orderFields, lineFields string) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"date":"2026-03-02","supplier":"新供应商","shippingMarkId":%d,%s
+			"lines":[{"productId":%d,"skuCode":"BOX",%s"quantity":5,"unitPrice10000":10000}]}`,
+			mark.ID, orderFields, item.ID, lineFields))
+	}
+	for _, value := range []string{"null", "0", "-1", "1.5", `"1"`, "9223372036854775808"} {
+		badMark := send(http.MethodPost, path, payload(`"shippingMarkRevision":`+value+`,`, ""), http.StatusBadRequest)
+		badLine := send(http.MethodPost, path, payload("", `"revision":`+value+`,`), http.StatusBadRequest)
+		if !strings.Contains(badMark.Body.String(), "唛头版本号") || !strings.Contains(badLine.Body.String(), "第 1 行") {
+			t.Fatalf("expected the invalid field for %s: %s, %s", value, badMark.Body, badLine.Body)
+		}
+	}
+	send(http.MethodPost, path, payload(`"shippingMarkRevision":2,"shippingMarkRevision":1,`, ""), http.StatusBadRequest)
+	send(http.MethodPost, path, payload("", `"revision":1,"revision":1,`), http.StatusBadRequest)
+	for _, query := range []string{"?revision=1", "?shippingMarkRevision=1"} {
+		send(http.MethodPost, path+query, payload("", ""), http.StatusBadRequest)
+		send(http.MethodPut, orderPath+query, payload(`"revision":1,`, ""), http.StatusBadRequest)
+	}
+	send(http.MethodPut, orderPath, payload(`"revision":1,"shippingMarkRevision":null,`, ""), http.StatusBadRequest)
+	send(http.MethodPut, orderPath, payload(`"revision":1,`, `"revision":null,`), http.StatusBadRequest)
+	after := send(http.MethodGet, orderPath, nil, http.StatusOK)
+	afterList := send(http.MethodGet, path, nil, http.StatusOK)
+	if !bytes.Equal(before.Body.Bytes(), after.Body.Bytes()) || !bytes.Equal(beforeList.Body.Bytes(), afterList.Body.Bytes()) {
+		t.Fatalf("rejected writes changed the order or created another one: %s, %s", after.Body, afterList.Body)
+	}
+
+	// A legacy client can omit both revisions and still select the current snapshots.
+	send(http.MethodPut, orderPath, payload(`"revision":1,`, ""), http.StatusOK)
+	saved, err := data.purchaseOrder(t.Context(), id)
+	if err != nil || saved.ShippingMark == nil || saved.ShippingMark.Text != mark.Text || len(saved.Lines) != 1 ||
+		saved.Lines[0].Quantity != 5 || saved.Lines[0].UnitsPerCarton != int64(item.Logistics.UnitsPerCarton) {
+		t.Fatalf("missing snapshots after unversioned selection: %+v, %v", saved, err)
+	}
+}
+
 func TestPurchaseOrderShippingMarkRevision(t *testing.T) {
 	data, send := purchaseTestAPI(t)
 	const path = "/api/purchase-orders"
@@ -225,17 +272,12 @@ func TestPurchaseOrderShippingMarkRevision(t *testing.T) {
 	}
 	writeMark(http.MethodPost, marks, "菲律宾", "MANILA", http.StatusCreated)
 	markPath := fmt.Sprintf("%s/%d", marks, mark.ID)
-	input := purchaseOrderInput{Date: "2026-03-01", Supplier: "供应商", ShippingMarkRevision: new(mark.Revision),
+	input := purchaseOrderInput{Date: "2026-03-01", Supplier: "供应商", ShippingMarkRevision: snapshotRevision(mark.Revision),
 		Lines: []purchaseLineInput{{ProductID: item.ID, SKUCode: "BOX", Quantity: 2, UnitPrice10000: new(int64(10000))}}}
 	send(http.MethodPost, path, input, http.StatusBadRequest)
 	input.ShippingMarkID = new(int64)
 	send(http.MethodPost, path, input, http.StatusBadRequest)
 	input.ShippingMarkID = &mark.ID
-	for _, invalid := range []int64{0, -1} {
-		input.ShippingMarkRevision = &invalid
-		send(http.MethodPost, path, input, http.StatusBadRequest)
-	}
-	input.ShippingMarkRevision = new(mark.Revision)
 	writeMark(http.MethodPut, markPath, mark.Name, "  CEBU\nPH  ", http.StatusOK)
 	conflict := send(http.MethodPost, path, input, http.StatusConflict)
 	if !strings.Contains(conflict.Body.String(), `"field":"shippingMarkId"`) {
@@ -244,7 +286,7 @@ func TestPurchaseOrderShippingMarkRevision(t *testing.T) {
 	if list := send(http.MethodGet, path, nil, http.StatusOK); !strings.Contains(list.Body.String(), `"items":[]`) {
 		t.Fatalf("stale mark created an order: %s", list.Body)
 	}
-	input.ShippingMarkRevision = new(mark.Revision)
+	input.ShippingMarkRevision = snapshotRevision(mark.Revision)
 	created := send(http.MethodPost, path, input, http.StatusCreated)
 	var result struct{ ID int64 }
 	if err := json.Unmarshal(created.Body.Bytes(), &result); err != nil {
@@ -260,10 +302,10 @@ func TestPurchaseOrderShippingMarkRevision(t *testing.T) {
 	input.Lines[0] = purchaseLineInput{Number: 1, Quantity: 7, UnitPrice10000: new(int64(10000))}
 	writeMark(http.MethodPut, markPath, "宿务", mark.Text, http.StatusOK)
 	send(http.MethodPut, orderPath, input, http.StatusConflict)
-	input.ShippingMarkRevision = new(mark.Revision)
+	input.ShippingMarkRevision = snapshotRevision(mark.Revision)
 	send(http.MethodDelete, markPath, nil, http.StatusNoContent)
 	send(http.MethodPut, orderPath, input, http.StatusConflict)
-	input.ShippingMarkRevision = nil
+	input.ShippingMarkRevision = 0
 	send(http.MethodPut, orderPath, input, http.StatusBadRequest)
 	after := send(http.MethodGet, orderPath, nil, http.StatusOK)
 	if !bytes.Equal(before.Body.Bytes(), after.Body.Bytes()) {
@@ -307,16 +349,11 @@ func TestPurchaseOrderHistory(t *testing.T) {
 	send(http.MethodPost, path, input, http.StatusBadRequest)
 	input.Lines[1].SKUCode = "MISSING"
 	send(http.MethodPost, path, input, http.StatusBadRequest)
-	input.Lines[1].Revision = new(item.Revision)
+	input.Lines[1].Revision = snapshotRevision(item.Revision)
 	send(http.MethodPost, path, input, http.StatusConflict)
 	input.Lines[1].SKUCode = item.SKUs[1].Code
-	for _, invalid := range []int64{0, -1} {
-		input.Lines[1].Revision = &invalid
-		send(http.MethodPost, path, input, http.StatusBadRequest)
-	}
 
 	// The same SKU code can now refer to different packing than the buyer saw.
-	input.Lines[1].Revision = new(item.Revision)
 	item.SKUs[1].Overrides.UnitsPerCarton = new(8)
 	if err := data.saveProduct(t.Context(), &item, nil, nil); err != nil {
 		t.Fatal(err)
@@ -329,7 +366,7 @@ func TestPurchaseOrderHistory(t *testing.T) {
 	if !strings.Contains(response.Body.String(), `"items":[]`) {
 		t.Fatalf("failed save left a purchase order: %s", response.Body)
 	}
-	input.Lines[1].Revision = new(item.Revision)
+	input.Lines[1].Revision = snapshotRevision(item.Revision)
 	response = send(http.MethodPost, path, input, http.StatusCreated)
 	var result struct{ ID int64 }
 	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result.ID == 0 {
@@ -494,7 +531,7 @@ func TestPurchaseOrderHistory(t *testing.T) {
 		unchanged.Lines[0].Quantity != order.Lines[0].Quantity || unchanged.TotalCents != order.TotalCents {
 		t.Fatalf("rejected edit changed the purchase order: %+v", unchanged)
 	}
-	input.Lines[0].Revision = new(item.Revision)
+	input.Lines[0].Revision = snapshotRevision(item.Revision)
 	send(http.MethodPut, orderPath, input, http.StatusBadRequest)
 	input.Lines = []purchaseLineInput{
 		{Number: 2, Quantity: 3, UnitPrice10000: new(int64(20000))},
