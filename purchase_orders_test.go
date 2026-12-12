@@ -226,7 +226,22 @@ func TestPurchaseOrderInvalidSnapshotRevisions(t *testing.T) {
 			"lines":[{"productId":%d,"skuCode":"BOX",%s"quantity":5,"unitPrice10000":10000}]}`,
 			mark.ID, orderFields, item.ID, lineFields))
 	}
+	for _, fields := range []string{
+		`"revision":null,`, `"revision":1,`, `"revision":-1,`,
+		`"revision":0,"revision":0,`, `"revision":1,"revision":0,`,
+	} {
+		send(http.MethodPost, path, payload(fields, ""), http.StatusBadRequest)
+	}
+	for _, fields := range []string{
+		"", `"revision":2,"revision":1,`, `"revision":1,"revision":2,`,
+		`"revision":1,"revision":1,`, `"revision":0,"revision":1,`,
+		`"revision":null,"revision":1,`, `"revision":1,"revision":null,`,
+		`"revision":2,"Revision":1,`,
+	} {
+		send(http.MethodPut, orderPath, payload(fields, ""), http.StatusBadRequest)
+	}
 	for _, value := range []string{"null", "0", "-1", "1.5", `"1"`, "9223372036854775808"} {
+		send(http.MethodPut, orderPath, payload(`"revision":`+value+`,`, ""), http.StatusBadRequest)
 		badMark := send(http.MethodPost, path, payload(`"shippingMarkRevision":`+value+`,`, ""), http.StatusBadRequest)
 		badLine := send(http.MethodPost, path, payload("", `"revision":`+value+`,`), http.StatusBadRequest)
 		if !strings.Contains(badMark.Body.String(), "唛头版本号") || !strings.Contains(badLine.Body.String(), "第 1 行") {
@@ -247,7 +262,11 @@ func TestPurchaseOrderInvalidSnapshotRevisions(t *testing.T) {
 		t.Fatalf("rejected writes changed the order or created another one: %s, %s", after.Body, afterList.Body)
 	}
 
-	// A legacy client can omit both revisions and still select the current snapshots.
+	// Older clients omit the order revision on creation. The web form sends zero.
+	send(http.MethodPost, path, payload("", ""), http.StatusCreated)
+	send(http.MethodPost, path, payload(`"revision":0,`, `"revision":1,`), http.StatusCreated)
+
+	// A legacy client can omit both snapshot revisions when editing an order.
 	send(http.MethodPut, orderPath, payload(`"revision":1,`, ""), http.StatusOK)
 	saved, err := data.purchaseOrder(t.Context(), id)
 	if err != nil || saved.ShippingMark == nil || saved.ShippingMark.Text != mark.Text || len(saved.Lines) != 1 ||
