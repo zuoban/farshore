@@ -366,16 +366,12 @@ func TestPurchaseOrderHistory(t *testing.T) {
 	}
 }
 
-func TestPurchaseLabelSnapshotSurvivesEdits(t *testing.T) {
+func savePurchaseWithPhotos(t *testing.T, data *store, codes ...string) (int64, product, map[int]upload) {
+	t.Helper()
 	ctx := t.Context()
-	data, err := openStore(filepath.Join(t.TempDir(), "orders.sqlite"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { data.db.Close() })
 	item := product{Name: "收纳盒", Logistics: logistics{UnitsPerCarton: 5}}
 	images := make(map[int]upload)
-	for i, code := range []string{"BOX-S", "BOX-M", "BOX-L"} {
+	for i, code := range codes {
 		item.SKUs = append(item.SKUs, sku{Code: code, Name: code})
 		content, err := encodeSKUQR(code, 192)
 		if err != nil {
@@ -386,14 +382,69 @@ func TestPurchaseLabelSnapshotSurvivesEdits(t *testing.T) {
 	if err := data.saveProduct(ctx, &item, nil, images); err != nil {
 		t.Fatal(err)
 	}
+	price := new(int64(10000))
 	input := purchaseOrderInput{Date: "2026-03-01", Supplier: "供应商"}
 	for _, entry := range item.SKUs {
-		input.Lines = append(input.Lines, purchaseLineInput{ProductID: item.ID, SKUCode: entry.Code, Quantity: 1, UnitPrice10000: new(int64(10000))})
+		input.Lines = append(input.Lines, purchaseLineInput{ProductID: item.ID, SKUCode: entry.Code, Quantity: 1, UnitPrice10000: price})
 	}
 	id, err := data.savePurchaseOrder(ctx, 0, input)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return id, item, images
+}
+
+func TestPurchaseOrderMixedLineEdits(t *testing.T) {
+	ctx := t.Context()
+	data, err := openStore(filepath.Join(t.TempDir(), "orders.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { data.db.Close() })
+	id, item, images := savePurchaseWithPhotos(t, data, "A", "B", "C", "D")
+	// Re-add A without its old photo, move C into A's slot, edit B in place and keep D unchanged.
+	item.SKUs[0].ImageID = 0
+	item.SKUs[2].ImageID = 0
+	if err := data.saveProduct(ctx, &item, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	price := new(int64(10000))
+	input := purchaseOrderInput{Date: "2026-03-01", Supplier: "供应商", Revision: 1, Lines: []purchaseLineInput{
+		{Number: 3, Quantity: 3, UnitPrice10000: price},
+		{Number: 2, Quantity: 2, UnitPrice10000: new(int64(12500))},
+		{ProductID: item.ID, SKUCode: "A", Quantity: 1, UnitPrice10000: price},
+		{Number: 4, Quantity: 1, UnitPrice10000: price},
+	}}
+	if _, err := data.savePurchaseOrder(ctx, id, input); err != nil {
+		t.Fatal(err)
+	}
+	var saved purchaseLabelSnapshot
+	defer saved.close()
+	if err := saved.load(ctx, data.db, id, maxImageSize); err != nil {
+		t.Fatal(err)
+	}
+	if saved.Revision != 2 || saved.TotalCents != 750 || len(saved.Lines) != 4 {
+		t.Fatalf("incorrect edited purchase: %+v", saved.purchaseOrder)
+	}
+	for i, want := range []struct {
+		code  string
+		photo []byte
+	}{{"C", images[2].content}, {"B", images[1].content}, {"A", nil}, {"D", images[3].content}} {
+		line := saved.Lines[i]
+		if line.Number != i+1 || line.SKUCode != want.code || !bytes.Equal(saved.photos[i].content, want.photo) {
+			t.Fatalf("expected SKU %s and its photo at line %d, got %+v", want.code, i+1, line)
+		}
+	}
+}
+
+func TestPurchaseLabelSnapshotSurvivesEdits(t *testing.T) {
+	ctx := t.Context()
+	data, err := openStore(filepath.Join(t.TempDir(), "orders.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { data.db.Close() })
+	id, _, images := savePurchaseWithPhotos(t, data, "BOX-S", "BOX-M", "BOX-L")
 	var snapshot purchaseLabelSnapshot
 	defer snapshot.close()
 	// Keep the first image in memory and spill the remaining two.
@@ -403,8 +454,8 @@ func TestPurchaseLabelSnapshotSurvivesEdits(t *testing.T) {
 	// An edit on the sole connection must finish before the workbook is rendered.
 	editCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	input.Revision = 1
-	input.Lines = []purchaseLineInput{{Number: 3, Quantity: 20, UnitPrice10000: new(int64(10000))}}
+	input := purchaseOrderInput{Date: "2026-03-01", Supplier: "供应商", Revision: 1,
+		Lines: []purchaseLineInput{{Number: 3, Quantity: 20, UnitPrice10000: new(int64(10000))}}}
 	if _, err := data.savePurchaseOrder(editCtx, id, input); err != nil {
 		t.Fatal(err)
 	}

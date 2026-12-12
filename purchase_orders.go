@@ -382,7 +382,7 @@ func (data *store) savePurchaseOrder(ctx context.Context, id int64, input purcha
 		return 0, err
 	}
 	defer tx.Rollback()
-	previous := make(map[int]purchaseLine)
+	var previous map[int]purchaseLine
 	if id != 0 {
 		item, err := readPurchaseOrder(ctx, tx, id)
 		if err != nil {
@@ -391,6 +391,7 @@ func (data *store) savePurchaseOrder(ctx context.Context, id int64, input purcha
 		if item.Revision != input.Revision {
 			return 0, errPurchaseConflict
 		}
+		previous = make(map[int]purchaseLine, len(item.Lines))
 		for _, line := range item.Lines {
 			previous[line.Number] = line
 		}
@@ -440,18 +441,12 @@ func (data *store) savePurchaseOrder(ctx context.Context, id int64, input purcha
 		}
 	}
 	if len(previous) > 0 {
-		// Temporarily move old rows aside so edits and reordering preserve their image snapshots.
-		if _, err := tx.ExecContext(ctx, `UPDATE purchase_order_lines SET line_number=-line_number WHERE order_id=?`, id); err != nil {
+		if err := updateExistingPurchaseLines(ctx, tx, id, previous, lines); err != nil {
 			return 0, err
 		}
 	}
 	for index, line := range lines {
-		entry := input.Lines[index]
-		if entry.Number != 0 {
-			if _, err := tx.ExecContext(ctx, `UPDATE purchase_order_lines SET line_number=?, quantity=?, unit_price_10000=?
-				WHERE order_id=? AND line_number=?`, index+1, line.Quantity, line.UnitPrice10000, id, -entry.Number); err != nil {
-				return 0, err
-			}
+		if line.Number != 0 {
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO purchase_order_lines
@@ -461,16 +456,44 @@ func (data *store) savePurchaseOrder(ctx context.Context, id int64, input purcha
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO purchase_line_images(order_id, line_number, media_type, content)
 			SELECT ?, ?, i.media_type, i.content FROM skus s LEFT JOIN images i ON i.id=s.image_id
-			WHERE s.product_id=? AND s.code=?`, id, index+1, entry.ProductID, entry.SKUCode); err != nil {
-			return 0, err
-		}
-	}
-	if len(previous) > 0 {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM purchase_order_lines WHERE order_id=? AND line_number<0`, id); err != nil {
+			WHERE s.product_id=? AND s.code=?`, id, index+1, line.ProductID, line.SKUCode); err != nil {
 			return 0, err
 		}
 	}
 	return id, tx.Commit()
+}
+
+func updateExistingPurchaseLines(ctx context.Context, tx *sql.Tx, id int64, previous map[int]purchaseLine, lines []purchaseLine) error {
+	moved := false
+	for index, line := range lines {
+		if line.Number == 0 {
+			continue
+		}
+		old := previous[line.Number]
+		delete(previous, line.Number)
+		target := index + 1
+		if target != line.Number {
+			// Reserve only moved rows at their negative destinations. Renumbering cascades to image snapshots.
+			target = -target
+			moved = true
+		} else if line.Quantity == old.Quantity && line.UnitPrice10000 == old.UnitPrice10000 {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE purchase_order_lines SET line_number=?, quantity=?, unit_price_10000=?
+			WHERE order_id=? AND line_number=?`, target, line.Quantity, line.UnitPrice10000, id, line.Number); err != nil {
+			return err
+		}
+	}
+	for number := range previous {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM purchase_order_lines WHERE order_id=? AND line_number=?`, id, number); err != nil {
+			return err
+		}
+	}
+	if moved {
+		_, err := tx.ExecContext(ctx, `UPDATE purchase_order_lines SET line_number=-line_number WHERE order_id=? AND line_number<0`, id)
+		return err
+	}
+	return nil
 }
 
 func purchaseLineSnapshot(ctx context.Context, tx *sql.Tx, entry purchaseLineInput, previous map[int]purchaseLine) (purchaseLine, error) {
