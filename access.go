@@ -58,10 +58,6 @@ func (gate *access) protect(ctx *gin.Context) {
 	ctx.Next()
 }
 
-func (gate *access) status(ctx *gin.Context) {
-	ctx.JSON(http.StatusOK, gin.H{"required": gate.required, "authenticated": gate.authenticated(ctx)})
-}
-
 func (gate *access) login(ctx *gin.Context) {
 	if !gate.required {
 		ctx.Status(http.StatusNoContent)

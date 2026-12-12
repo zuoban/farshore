@@ -102,6 +102,48 @@ func TestWebAssetReload(t *testing.T) {
 	}
 }
 
+func TestWorkspaceSwitch(t *testing.T) {
+	dir := t.TempDir()
+	open := func(name string) *store {
+		t.Helper()
+		data, err := openStore(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { data.db.Close() })
+		return data
+	}
+	first := open("first.sqlite")
+	if err := first.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if reopened := open("first.sqlite"); first.workspaceID == "" || first.workspaceID != reopened.workspaceID {
+		t.Fatal("reopening the database lost the workspace identity")
+	}
+	second := open("second.sqlite")
+	router, err := newRouter(second, newAccess("", false), &exchangeRates{data: second}, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(method, path, body string, status int) string {
+		t.Helper()
+		req := httptest.NewRequest(method, "/api/"+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, req)
+		if response.Code != status {
+			t.Fatalf("%s %s: got %d, want %d: %s", method, path, response.Code, status, response.Body)
+		}
+		return response.Body.String()
+	}
+	stale := "?workspace=" + first.workspaceID
+	send("POST", "categories"+stale, `{"name":"旧页面"}`, http.StatusPreconditionFailed)
+	send("GET", "images/1"+stale, "", http.StatusPreconditionFailed)
+	if got := send("GET", "categories?workspace="+second.workspaceID, "", http.StatusOK); got != "[]" {
+		t.Fatalf("a stale page modified the new database: %s", got)
+	}
+}
+
 func TestCatalogAccessAndPersistence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "catalog.sqlite")
 	data, err := openStore(path)
@@ -151,11 +193,22 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	send("GET", "/api/exchange-rates", "", nil, nil, 401)
 	send("PUT", "/api/exchange-rates/USD", "application/json", strings.NewReader(`{"manualRate":7}`), nil, 401)
 	send("POST", "/api/exchange-rates/sync", "", nil, nil, 401)
+	if guest := send("GET", "/api/session", "", nil, nil, 200); strings.Contains(guest.Body.String(), "workspaceId") {
+		t.Fatal("workspace identity exposed before login")
+	}
+	send("GET", "/api/categories?workspace=other", "", nil, nil, 401)
 	session := send("POST", "/api/session", "application/json", strings.NewReader(`{"code":"test-code"}`), nil, 204)
 	cookie := session.Result().Cookies()[0]
 	if !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode {
 		t.Fatalf("unexpected cookie flags: %+v", cookie)
 	}
+
+	var status struct{ WorkspaceID string }
+	sessionStatus := send("GET", "/api/session", "", nil, cookie, 200)
+	if err := json.Unmarshal(sessionStatus.Body.Bytes(), &status); err != nil || status.WorkspaceID != data.workspaceID {
+		t.Fatalf("missing workspace identity after login: %s", sessionStatus.Body)
+	}
+	send("GET", "/api/categories?workspace="+status.WorkspaceID, "", nil, cookie, 200)
 
 	webp, err := hex.DecodeString(losslessWebPHex)
 	if err != nil {

@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS markets (
 );`
 
 const schema = `
+CREATE TABLE IF NOT EXISTS workspace AS SELECT lower(hex(randomblob(16))) AS id;
 CREATE TABLE IF NOT EXISTS categories (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	name TEXT NOT NULL UNIQUE
@@ -108,6 +109,7 @@ type productImageChanges struct {
 
 type store struct {
 	db              *sql.DB
+	workspaceID     string
 	quoteRateMaxAge time.Duration
 }
 
@@ -136,7 +138,12 @@ func openStore(path string) (*store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &store{db: db, quoteRateMaxAge: defaultQuoteRateMaxAge}, nil
+	data := &store{db: db, quoteRateMaxAge: defaultQuoteRateMaxAge}
+	if err := db.QueryRow(`SELECT id FROM workspace`).Scan(&data.workspaceID); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return data, nil
 }
 
 func initializeStore(db *sql.DB) error {

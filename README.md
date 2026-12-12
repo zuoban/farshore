@@ -37,6 +37,8 @@ ACCESS_CODE='替换为你自己的访问码' ./farshore
 
 登录有效期为 12 小时，重启应用后需要重新登录。停止应用后可复制 `DB_PATH` 对应的数据库文件进行备份，图片也包含在其中。
 
+同一地址切换到另一个数据库后，已打开的工作台会在请求时提示刷新，避免误改新库。直接调用 HTTP API 时，可在登录后从 `GET /api/session` 读取 `workspaceId`，在业务请求中附加 `workspace=<workspaceId>` 查询参数。标识不匹配时返回 `412`，未传此参数的请求沿用原有行为。
+
 服务默认监听回环 IP `127.0.0.1`。Docker 默认监听 `0.0.0.0`，启动时请提供 `ACCESS_CODE`，或在外部已有访问控制时显式设置 `ALLOW_UNAUTHENTICATED=true`。已有的 Docker 部署在升级后也需要满足这一配置。
 
 ## 前端开发

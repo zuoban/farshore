@@ -32,6 +32,7 @@ const byId = (id) => document.getElementById(id);
 const closePurchaseDatePickers = mountWorkspaceViews();
 mountDialogForms(byId("form-dialogs"));
 const workspace = byId("workspace");
+let workspaceId;
 createRoot(byId("notifications")).render(createElement(Toaster, {
   position: "bottom-right", theme: "light", richColors: true, containerAriaLabel: "操作通知",
   className: "tw:max-w-[calc(100%-2rem)]",
@@ -180,13 +181,21 @@ function notifySuccess(value) {
   if (!workspace.hidden) toast.success(value);
 }
 
+function workspaceURL(path) {
+  return `/api${path}${path.includes("?") ? "&" : "?"}workspace=${workspaceId}`;
+}
+
+function imageURL(id) {
+  return workspaceURL(`/images/${id}`);
+}
+
 async function request(path, options = {}, responseType = "json") {
   const init = { ...options };
   if (options.body && !(options.body instanceof FormData)) {
     init.headers = { "Content-Type": "application/json" };
     init.body = JSON.stringify(options.body);
   }
-  const response = await fetch(`/api${path}`, init);
+  const response = await fetch(path === "/session" ? "/api/session" : workspaceURL(path), init);
   if (response.status === 401 && path !== "/session") await showLogin();
   if (response.status === 204) return null;
   if (response.ok && responseType === "blob") return response.blob();
@@ -303,6 +312,13 @@ async function start() {
     await showLogin();
     return;
   }
+  if (!session.workspaceId) throw new Error("无法识别当前数据库，请检查服务版本");
+  if (workspaceId && workspaceId !== session.workspaceId) {
+    // Discard pending callbacks from the previous workspace after signing in again.
+    location.reload();
+    return;
+  }
+  workspaceId = session.workspaceId;
   const [products, categories, markets, rates] = await Promise.all([
     request("/products?summary=1"), request("/categories"), request("/markets"), request("/exchange-rates"),
   ]);
@@ -596,6 +612,7 @@ function renderProducts() {
   if (workspace.hidden) return;
   catalogRoot ??= createRoot(byId("catalog"));
   catalogRoot.render(createElement(Catalog, {
+    imageURL,
     products: state.products,
     categories: state.categories,
     marketCount: state.markets.length,
@@ -1445,7 +1462,7 @@ function prepareProduct(item, draft) {
     });
   } else {
     const coverId = item?.images[0];
-    if (coverId) setProductImage(coverUpload, { id: coverId, url: `/api/images/${coverId}` });
+    if (coverId) setProductImage(coverUpload, { id: coverId, url: imageURL(coverId) });
     appendSKUs(item?.skus || [{}]);
   }
 }
@@ -1500,7 +1517,7 @@ function initializeSKURow(block, entry) {
   const upload = block.querySelector("[data-image-upload]");
   mountImageUpload(upload);
   if (entry.imageId) {
-    setProductImage(upload, { id: entry.imageId, url: `/api/images/${entry.imageId}` });
+    setProductImage(upload, { id: entry.imageId, url: imageURL(entry.imageId) });
   }
   skuSorting.register(block);
 }
@@ -1782,7 +1799,7 @@ function readDraftImage(upload) {
 
 function restoreDraftImage(upload, image) {
   if (!image) return;
-  const url = image.file ? URL.createObjectURL(image.file) : `/api/images/${image.id}`;
+  const url = image.file ? URL.createObjectURL(image.file) : imageURL(image.id);
   setProductImage(upload, { ...image, url });
 }
 

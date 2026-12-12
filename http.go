@@ -37,12 +37,25 @@ func newRouter(data *store, gate *access, rates *exchangeRates, mcpToken string,
 		ctx.Header("Cache-Control", "no-store")
 		ctx.Next()
 	})
-	api.GET("/session", gate.status)
+	api.GET("/session", func(ctx *gin.Context) {
+		authenticated := gate.authenticated(ctx)
+		status := gin.H{"required": gate.required, "authenticated": authenticated}
+		if authenticated {
+			status["workspaceId"] = data.workspaceID
+		}
+		ctx.JSON(http.StatusOK, status)
+	})
 	api.POST("/session", gate.login)
 	api.DELETE("/session", gate.logout)
 
 	private := api.Group("")
-	private.Use(gate.protect)
+	private.Use(gate.protect, func(ctx *gin.Context) {
+		if id, present := ctx.GetQuery("workspace"); present && id != data.workspaceID {
+			ctx.AbortWithStatusJSON(http.StatusPreconditionFailed, gin.H{"error": "工作台已切换数据库，请刷新页面后重试"})
+			return
+		}
+		ctx.Next()
+	})
 	private.GET("/products", data.listProducts)
 	private.POST("/products", data.writeProduct)
 	private.POST("/products/export", data.exportProductArchive)

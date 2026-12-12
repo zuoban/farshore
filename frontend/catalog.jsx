@@ -79,7 +79,7 @@ function SKUChoice({ product, matches, code, setCode }) {
   );
 }
 
-function ProductRow({ entry, query, selected, onSelect, onCopy, onQuote }) {
+function ProductRow({ entry, query, imageURL, selected, onSelect, onCopy, onQuote }) {
   const { product, category, matches } = entry;
   const checkboxId = useId();
   const [pickedCode, setCode] = useState("");
@@ -93,7 +93,7 @@ function ProductRow({ entry, query, selected, onSelect, onCopy, onQuote }) {
           <Checkbox id={checkboxId} checked={selected} aria-label={`选择 ${product.name}`}
             onCheckedChange={(checked) => onSelect([product.id], checked)} />
           {product.coverId ? (
-            <img className="thumbnail" src={`/api/images/${product.coverId}`} alt="" loading="lazy" />
+            <img className="thumbnail" src={imageURL(product.coverId)} alt="" loading="lazy" />
           ) : (
             <span className="thumbnail"><PackageIcon className="icon" aria-hidden="true" /></span>
           )}
@@ -138,7 +138,7 @@ function CatalogEmpty({ query, clearSearch }) {
   );
 }
 
-export function Catalog({ products, categories, marketCount, selection, archiveAction, onSelect, onClearSelection, onExport, onCopy, onQuote }) {
+export function Catalog({ products, categories, imageURL, marketCount, selection, archiveAction, onSelect, onClearSelection, onExport, onCopy, onQuote }) {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
   const searchField = useRef(null);
@@ -205,7 +205,7 @@ export function Catalog({ products, categories, marketCount, selection, archiveA
             </TableHeader>
             <TableBody id="product-rows" role="rowgroup">
               {visible.map((entry) => (
-                <ProductRow key={`${entry.product.id}:${query}`} entry={entry} query={query}
+                <ProductRow key={`${entry.product.id}:${query}`} entry={entry} query={query} imageURL={imageURL}
                   selected={selection.has(entry.product.id)} onSelect={onSelect} onCopy={onCopy} onQuote={onQuote} />
               ))}
             </TableBody>
