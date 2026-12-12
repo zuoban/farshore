@@ -640,7 +640,7 @@ html:has(#workspace:not([hidden]) #product-editor:not([hidden])) { @apply tw:scr
 
 .dialog-body { @apply tw:overflow-auto tw:overscroll-contain tw:p-6 tw:scroll-py-4; }
 
-.dialog-error { @apply tw:mt-0 tw:mx-6 tw:mb-3 tw:overflow-auto tw:max-h-[24dvh]; }
+.dialog-error { @apply tw:w-auto tw:mt-0 tw:mx-6 tw:mb-3 tw:overflow-auto tw:max-h-[24dvh] tw:wrap-anywhere; }
 
 fieldset {
   @apply tw:m-0 tw:p-0;
