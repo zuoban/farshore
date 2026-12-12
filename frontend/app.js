@@ -129,7 +129,7 @@ const skuLabelURLs = new Set();
 const printSKULabels = byId("print-sku-labels");
 const skuLabelsPerPage = 8;
 const skuLabelGraphemes = typeof Intl.Segmenter === "function" ? new Intl.Segmenter("zh-CN", { granularity: "grapheme" }) : null;
-let skuLabelProduct;
+let skuLabelItems;
 let skuLabelRequest = 0;
 const purchaseForm = byId("purchase-form");
 const setLabelExport = bindReportExport("export-purchase-labels", "purchase-load-status");
@@ -164,8 +164,12 @@ function node(tag, value, className) {
   return element;
 }
 
+function skuOptionText({ code, name }) {
+  return name === code ? code : `${code} · ${name}`;
+}
+
 function skuOption(sku) {
-  return new Option(sku.name === sku.code ? sku.code : `${sku.code} · ${sku.name}`, sku.code);
+  return new Option(skuOptionText(sku), sku.code);
 }
 
 function message(element, value = "") {
@@ -1341,12 +1345,23 @@ function clearSKULabelImages() {
 
 function clearSKULabels() {
   skuLabelRequest++;
-  skuLabelProduct = undefined;
+  skuLabelItems = undefined;
   skuLabelSelection.replaceChildren();
   clearSKULabelImages();
   byId("sku-label-controls").hidden = true;
   message(byId("sku-label-product"));
   alertMessage(byId("sku-label-status"));
+}
+
+function prepareSKULabels(skus) {
+  const stems = skus.map(({ code }) => Array.from(code.replace(/[<>:"/\\|?*\p{Cc}]/gu, "_")).slice(0, 48).join(""));
+  // Number the whole set on collisions so a single download keeps its original position.
+  const numbered = new Set(stems).size < skus.length;
+  return skus.map((sku, index) => {
+    const title = skuOptionText(sku);
+    const stem = numbered ? `${index + 1}-${stems[index]}` : stems[index];
+    return { sku, title: numbered ? `${index + 1}. ${title}` : title, filename: `SKU-${stem}.png` };
+  });
 }
 
 async function openSKULabels(id) {
@@ -1364,8 +1379,11 @@ async function openSKULabels(id) {
       alertMessage(status, "该商品还没有可打印的 SKU。");
       return;
     }
-    skuLabelProduct = item;
-    skuLabelSelection.replaceChildren(new Option(`全部 SKU（${item.skus.length}）`, ""), ...item.skus.map(skuOption));
+    skuLabelItems = prepareSKULabels(item.skus);
+    skuLabelSelection.replaceChildren(
+      new Option(`全部 SKU（${skuLabelItems.length}）`, ""),
+      ...skuLabelItems.map(({ title }, index) => new Option(title, index)),
+    );
     byId("sku-label-controls").hidden = false;
     renderSKULabels();
   } catch (error) {
@@ -1452,25 +1470,24 @@ async function createSKULabelPNG(sku, fontFamily) {
 }
 
 async function renderSKULabels() {
-  if (!skuLabelProduct) return;
+  if (!skuLabelItems) return;
   const sequence = ++skuLabelRequest;
   const selected = skuLabelSelection.value;
-  const skus = selected ? skuLabelProduct.skus.filter((sku) => sku.code === selected) : skuLabelProduct.skus;
+  const items = selected === "" ? skuLabelItems : [skuLabelItems[selected]];
   const status = byId("sku-label-status");
   const fontFamily = getComputedStyle(skuLabelOutput).fontFamily;
   clearSKULabelImages();
   alertMessage(status, "正在生成标签图片…", "loading");
   const pages = [];
   try {
-    for (let index = 0; index < skus.length; index += skuLabelsPerPage) {
-      const batch = skus.slice(index, index + skuLabelsPerPage);
-      const blobs = await Promise.all(batch.map((sku) => createSKULabelPNG(sku, fontFamily)));
+    for (let index = 0; index < items.length; index += skuLabelsPerPage) {
+      const batch = items.slice(index, index + skuLabelsPerPage);
+      const blobs = await Promise.all(batch.map(({ sku }) => createSKULabelPNG(sku, fontFamily)));
       if (sequence !== skuLabelRequest) return;
-      pages.push(batch.map(({ code, name }, position) => {
+      pages.push(batch.map(({ title, filename }, position) => {
         const source = URL.createObjectURL(blobs[position]);
         skuLabelURLs.add(source);
-        const filename = Array.from(code.replace(/[<>:"/\\|?*\p{Cc}]/gu, "_")).slice(0, 48).join("");
-        return { code, name, source, filename: `SKU-${filename}.png` };
+        return { title, source, filename };
       }));
       flushSync(() => skuLabelRoot.render(createElement(SKULabelPages, { pages: [...pages] })));
     }

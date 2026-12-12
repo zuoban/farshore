@@ -324,12 +324,12 @@ function MCPView() {
 
 export function SKULabelPages({ pages }) {
   return pages.map((page) => (
-    <div key={page[0].code} className="sku-label-page">
-      {page.map(({ code, name, source, filename }) => (
-        <Card key={code} className="sku-label-card tw:grid tw:grid-cols-1 tw:content-start tw:justify-items-center tw:gap-2 tw:p-3 tw:border-solid tw:border-control-line tw:bg-white tw:text-black tw:text-center tw:wrap-anywhere">
-          <img className="tw:block tw:max-w-full tw:max-h-75" src={source} alt={`SKU ${code} · ${name}`} />
+    <div key={page[0].source} className="sku-label-page">
+      {page.map(({ title, source, filename }) => (
+        <Card key={source} className="sku-label-card tw:grid tw:grid-cols-1 tw:content-start tw:justify-items-center tw:gap-2 tw:p-3 tw:border-solid tw:border-control-line tw:bg-white tw:text-black tw:text-center tw:wrap-anywhere">
+          <img className="tw:block tw:max-w-full tw:max-h-75" src={source} alt={`SKU ${title}`} />
           <Button asChild variant="outline" className="sku-label-screen">
-            <a href={source} download={filename} aria-label={`下载 SKU ${code} 标签 PNG`}>下载 PNG</a>
+            <a href={source} download={filename} aria-label={`下载 SKU ${title} 标签 PNG`}>下载 PNG</a>
           </Button>
         </Card>
       ))}
