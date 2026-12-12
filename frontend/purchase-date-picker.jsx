@@ -19,7 +19,20 @@ function parseDate(value) {
 }
 
 function validateDate(input) {
-  input.setCustomValidity(!input.value || parseDate(input.value) ? "" : "请输入有效日期，格式为 YYYY-MM-DD。");
+  const date = parseDate(input.value);
+  input.setCustomValidity(input.value && !date ? "请输入有效日期，格式为 YYYY-MM-DD。" : "");
+  return date;
+}
+
+function validatePurchaseDates(input) {
+  const { from, to } = input.form.elements;
+  if (input !== from && input !== to) {
+    validateDate(input);
+    return;
+  }
+  const start = validateDate(from);
+  const end = validateDate(to);
+  if (start && end && start > end) to.setCustomValidity("结束日期不能早于开始日期。");
 }
 
 export function PurchaseDatePicker({ name, label, required, ref }) {
@@ -57,7 +70,7 @@ export function PurchaseDatePicker({ name, label, required, ref }) {
             pattern={datePattern}
             placeholder="YYYY-MM-DD"
             autoComplete="off"
-            onInput={(event) => validateDate(event.currentTarget)}
+            onInput={(event) => validatePurchaseDates(event.currentTarget)}
           />
           <InputGroupAddon align="inline-end" className="tw:px-0">
             <PopoverTrigger asChild>
