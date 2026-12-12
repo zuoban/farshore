@@ -4,7 +4,7 @@ import { Button } from "./button.jsx";
 
 function Attachment({ className, state = "done", ...props }) {
   return <div data-slot="attachment" data-state={state}
-    className={cn("tw:group/attachment tw:relative tw:flex tw:max-w-full tw:min-w-0 tw:shrink-0 tw:flex-col tw:rounded-md tw:border tw:bg-card tw:text-card-foreground tw:transition-colors tw:focus-within:ring-1 tw:focus-within:ring-ring/50 tw:data-[state=idle]:border-dashed tw:data-[state=error]:border-destructive/50", className)}
+    className={cn("tw:group/attachment tw:relative tw:isolate tw:flex tw:max-w-full tw:min-w-0 tw:shrink-0 tw:flex-col tw:rounded-md tw:border tw:bg-card tw:text-card-foreground tw:transition-colors tw:focus-within:ring-1 tw:focus-within:ring-ring/50 tw:data-[state=idle]:border-dashed tw:data-[state=error]:border-destructive/50", className)}
     {...props} />;
 }
 
