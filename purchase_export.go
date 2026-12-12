@@ -328,9 +328,13 @@ func purchasePhotoThumbnail(file upload) ([]byte, image.Point, error) {
 	} else if format == "png" {
 		return content, size, nil
 	}
+	if format == "jpeg" {
+		// Rotate after downscaling so the extra buffer is bounded by the thumbnail size.
+		original = orientJPEG(original, content)
+	}
 	var pngData bytes.Buffer
 	if err := png.Encode(&pngData, original); err != nil {
 		return nil, image.Point{}, err
 	}
-	return pngData.Bytes(), size, nil
+	return pngData.Bytes(), original.Bounds().Size(), nil
 }
