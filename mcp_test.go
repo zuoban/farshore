@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -168,15 +169,43 @@ func TestMCPManagement(t *testing.T) {
 	if len(rateList.Items) != 2 || !reflect.DeepEqual(rateList.Items[1], rate) || rate.ManualRate != nil {
 		t.Fatalf("unexpected rates after clearing the fallback: %+v", rateList)
 	}
-	var mcpQuote, webQuote skuQuotes
-	call("quote_sku", map[string]any{"productId": id, "skuCode": "BOX-S"}, &mcpQuote)
-	response := request("GET", fmt.Sprintf("/api/products/%d/quotes?sku=BOX-S", id), "", "", "", cookie, 200)
-	if err := json.Unmarshal(response.Body.Bytes(), &webQuote); err != nil {
+	quoteFor := func(code string) skuQuotes {
+		t.Helper()
+		var mcpQuote, webQuote skuQuotes
+		call("quote_sku", map[string]any{"productId": id, "skuCode": code}, &mcpQuote)
+		response := request("GET", fmt.Sprintf("/api/products/%d/quotes?sku=%s", id, code), "", "", "", cookie, 200)
+		if err := json.Unmarshal(response.Body.Bytes(), &webQuote); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(mcpQuote, webQuote) || len(mcpQuote.Quotes) != 1 {
+			t.Fatalf("expected one matching quote for %s: MCP %+v, HTTP %+v", code, mcpQuote, webQuote)
+		}
+		return mcpQuote
+	}
+	priced := quoteFor("BOX-S")
+	if priced.PurchaseCost != 35 || priced.Quotes[0].Amounts == nil || priced.Quotes[0].PackingPending {
+		t.Fatalf("unexpected price for BOX-S: %+v", priced)
+	}
+
+	// The middle SKU inherits a missing legacy count. Both neighbors have their own packing.
+	updated.Logistics.UnitsPerCarton = 0
+	updated.SKUs[2].Overrides.UnitsPerCarton = new(24)
+	if err := data.saveProduct(ctx, &updated, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(mcpQuote, webQuote) || mcpQuote.PurchaseCost != 35 ||
-		len(mcpQuote.Quotes) != 1 || mcpQuote.Quotes[0].Amounts == nil {
-		t.Fatalf("MCP quote %+v differs from web quote %+v", mcpQuote, webQuote)
+	pending := quoteFor("BOX-L")
+	if pending.PurchaseCost != 45 || !pending.Quotes[0].PackingPending || pending.Quotes[0].Amounts != nil || pending.Quotes[0].RateInfo.Source != "coinbase" {
+		t.Fatalf("expected the packing issue and rate details without prices: %+v", pending)
+	}
+	export := request("GET", fmt.Sprintf("/api/products/%d/quotes.csv", id), "", "", "", cookie, 200)
+	rows, err := csv.NewReader(export.Body).ReadAll()
+	if err != nil || len(rows) != 4 || len(rows[0]) < 17 {
+		t.Fatalf("incomplete CSV: %v, %v", rows, err)
+	}
+	if rows[1][1] != "BOX-S" || rows[1][12] != priced.Quotes[0].Amounts.Display.Price ||
+		rows[2][1] != "BOX-L" || strings.Join(rows[2][12:16], "") != "" || rows[2][16] != "待配置装箱数" ||
+		rows[3][1] != "BOX-M" || rows[3][12] == "" || rows[3][16] != "可报价" {
+		t.Fatalf("expected only BOX-L to be awaiting packing: %v", rows)
 	}
 }
 

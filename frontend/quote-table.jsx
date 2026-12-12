@@ -16,7 +16,7 @@ const columns = [
   { label: "折后利润率", numeric: true },
 ];
 
-function QuoteRow({ quote }) {
+function QuoteRow({ quote, productId }) {
   const { market, amounts, rateInfo } = quote;
   const { currency, exchangeRate } = market;
   const heading = (
@@ -36,6 +36,11 @@ function QuoteRow({ quote }) {
     return (
       <ListRow columns={columns} heading={heading}>
         <TableCell role="cell" colSpan={columns.length - 1} className="quote-setup">
+          {quote.packingPending && (
+            <Button asChild variant="ghost" size="sm">
+              <a href={`#products/${productId}/edit`}>设置装箱数<ArrowRightIcon className="icon" aria-hidden="true" /></a>
+            </Button>
+          )}
           {market.freightRate === null && (
             <Button type="button" variant="ghost" size="sm" data-action="edit-market" data-id={market.id}>
               配置海运费<ArrowRightIcon className="icon" aria-hidden="true" />
@@ -67,10 +72,10 @@ function QuoteRow({ quote }) {
   );
 }
 
-export function QuoteTable({ quotes }) {
+export function QuoteTable({ quotes, productId }) {
   return (
     <ListTable columns={columns} bodyId="quote-rows" aria-labelledby="quote-list-title">
-      {quotes.map((quote) => <QuoteRow key={quote.market.id} quote={quote} />)}
+      {quotes.map((quote) => <QuoteRow key={quote.market.id} quote={quote} productId={productId} />)}
     </ListTable>
   );
 }

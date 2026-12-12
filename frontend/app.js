@@ -789,9 +789,9 @@ async function loadQuotes(id, code, refresh = false) {
     const { cartonCbm, unitsPerCarton, purchaseCost, quotes } = await request(`/products/${id}/quotes?${new URLSearchParams({ sku: code })}`);
     if (sequence !== state.quoteRequest) return;
     byId("quote-cbm").textContent = numbers.format(cartonCbm);
-    byId("quote-units").textContent = numbers.format(unitsPerCarton);
+    byId("quote-units").textContent = unitsPerCarton > 0 ? numbers.format(unitsPerCarton) : "—";
     byId("quote-purchase").textContent = numbers.format(purchaseCost);
-    flushSync(() => quoteTableRoot.render(quotes.length ? createElement(QuoteTable, { quotes }) : null));
+    flushSync(() => quoteTableRoot.render(quotes.length ? createElement(QuoteTable, { quotes, productId: id }) : null));
     byId("quote-export").hidden = !quotes.length;
     byId("no-profiles").hidden = Boolean(quotes.length);
     byId("quote-table").hidden = !quotes.length;

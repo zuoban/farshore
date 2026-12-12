@@ -72,6 +72,9 @@ func quoteCSVRow(item product, entry sku, result quote, now time.Time) []string 
 		profit, margin = amounts.Display.ProfitCNY, amounts.Display.ActualMargin
 	} else {
 		var issues []string
+		if result.PackingPending {
+			issues = append(issues, "待配置装箱数")
+		}
 		if profile.ExchangeRate == nil {
 			issues = append(issues, "待维护汇率")
 		}

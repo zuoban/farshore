@@ -198,9 +198,10 @@ func (profile market) feeAndMarginPercent() *big.Rat {
 }
 
 type quote struct {
-	Market   market        `json:"market"`
-	Amounts  *quoteAmounts `json:"amounts"`
-	RateInfo quoteRateInfo `json:"rateInfo"`
+	Market         market        `json:"market"`
+	Amounts        *quoteAmounts `json:"amounts"`
+	RateInfo       quoteRateInfo `json:"rateInfo"`
+	PackingPending bool          `json:"packingPending,omitempty"`
 }
 
 type quoteAmounts struct {
@@ -239,8 +240,9 @@ func unitFreightCNY(unitsPerCarton int, volume *big.Rat, freightRate float64) *b
 }
 
 func calculateQuote(cost float64, unitsPerCarton int, volume *big.Rat, profile market) quote {
-	result := quote{Market: profile}
-	if profile.FreightRate == nil || profile.ExchangeRate == nil || profile.FixedFeePending {
+	// Legacy SKUs can lack a usable packing count even after applying the product defaults.
+	result := quote{Market: profile, PackingPending: unitsPerCarton <= 0}
+	if result.PackingPending || profile.FreightRate == nil || profile.ExchangeRate == nil || profile.FixedFeePending {
 		return result
 	}
 	freight := unitFreightCNY(unitsPerCarton, volume, *profile.FreightRate)

@@ -131,6 +131,10 @@ quote_sku {"productId":123,"skuCode":"BOX-S"}
 
 在「商品定价」点击「导出商品全部 SKU」，即可下载该商品在各市场平台的 CSV 报价。CSV 包含建议标价、折后售价、预计利润、使用的汇率及其时效，以及缺少配置时无法报价的原因。也可读取 `GET /api/products/:id/quotes.csv`。
 
+旧商品的装箱数缺失或不大于零时，可在「商品定价」点击「设置装箱数」，补齐商品默认装箱数。若该 SKU 在「物流覆盖」中单独设置了装箱数，请修正该值或清空以继承默认值。
+
+补齐前，CSV 仍会保留该 SKU 的行，在「报价状态」标明「待配置装箱数」，其他 SKU 正常报价。HTTP 报价和 MCP `quote_sku` 对应的平台行返回 `packingPending: true` 和 `amounts: null`。
+
 网页和 CSV 中的预计利润按人民币四舍五入到分，折后利润率四舍五入到小数点后两位。HTTP 报价和 MCP `quote_sku` 的 `amounts.display` 提供与网页一致的十进制字符串，不含千位分隔符和单位。`amounts.profit` 仍以市场币种计价，`amounts.display.profitCny` 为换算后的人民币金额。
 
 ## 采购单
