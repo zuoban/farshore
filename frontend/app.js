@@ -814,8 +814,8 @@ function replaceSelectOptions(select, options, fallback = "") {
   select.value = options.some((option) => option.value === selected) ? selected : fallback;
 }
 
-// Order lines identify a SKU by product and code. Older catalogs can repeat a code.
-function lineSKUChoices({ skus }) {
+// Purchase snapshots identify a SKU by product and code, even when legacy codes repeat.
+function purchaseSKUChoices({ skus }) {
   if (skus.length < 2) return skus;
   const firstByCode = new Map();
   for (const sku of skus) {
@@ -828,17 +828,19 @@ function renderLineSKUs(line, selectSingle = false) {
   const productId = Number(line.querySelector('[name="productId"]').value);
   const item = state.products.find((product) => product.id === productId);
   const select = line.querySelector('[name="skuCode"]');
-  const skus = item ? lineSKUChoices(item) : [];
-  replaceSelectOptions(select, [
-    new Option(item ? "选择 SKU" : "先选择商品", ""),
-    ...skus.map((sku) => {
+  const options = [new Option(item ? "选择 SKU" : "先选择商品", "")];
+  if (item && line.classList.contains("profit-line")) {
+    for (const { title, query } of quoteChoices(item)) options.push(new Option(title, query));
+  } else if (item) {
+    for (const sku of purchaseSKUChoices(item)) {
       const option = new Option(skuOptionText(sku), sku.code);
       option.dataset.unitsPerCarton = sku.unitsPerCarton;
-      return option;
-    }),
-  ]);
+      options.push(option);
+    }
+  }
+  replaceSelectOptions(select, options);
   select.disabled = !item;
-  if (selectSingle && skus.length === 1) select.value = skus[0].code;
+  if (selectSingle && options.length === 2) select.selectedIndex = 1;
 }
 
 function renderLineCatalog(line, productId, skuCode) {
@@ -916,11 +918,36 @@ function renderOrderProfit() {
     new Option("仅计采购成本", ""),
     ...state.markets.map((market) => new Option(`${market.name} / ${market.platform}`, market.id)),
   ]);
-  if (!profitLines.children.length) addProfitLine();
-  else for (const line of profitLines.children) {
+  if (!profitLines.children.length) {
+    addProfitLine();
+    return;
+  }
+  let selectionLost = false;
+  for (const line of profitLines.children) {
+    const sku = line.querySelector('[name="skuCode"]');
+    const previous = sku.value;
     renderLineCatalog(line);
     refreshLinePickers(line);
+    if (previous && !sku.value) {
+      selectionLost = true;
+      catalogPicker(sku.disabled ? line.querySelector('[name="productId"]') : sku).invalidate();
+    }
   }
+  if (selectionLost) alertMessage(byId("profit-status"), "商品档案已更新，请重新选择标记的商品或 SKU", "destructive");
+}
+
+function profitItem(line) {
+  const selection = new URLSearchParams(line.querySelector('[name="skuCode"]').value);
+  const item = {
+    productId: Number(line.querySelector('[name="productId"]').value),
+    skuCode: selection.get("sku"),
+    quantity: line.querySelector('[name="quantity"]').valueAsNumber,
+  };
+  if (selection.has("skuNumber")) {
+    item.skuNumber = Number(selection.get("skuNumber"));
+    item.revision = Number(selection.get("revision"));
+  }
+  return item;
 }
 
 function clearOrderProfitResult() {
@@ -1276,7 +1303,7 @@ function renderPurchaseSkuOptions() {
   const inOrder = purchaseSkuMatcher(rows);
   const groups = state.products.filter(({ skus }) => skus.length).map((product) => ({
     product,
-    options: lineSKUChoices(product).map((sku) => ({
+    options: purchaseSKUChoices(product).map((sku) => ({
       sku, productId: product.id, key: `${product.id}:${sku.code}`, disabled: inOrder(product.id, product.name, sku.code),
     })),
   }));
@@ -2739,11 +2766,7 @@ profitForm.addEventListener("submit", async (event) => {
         received: received.valueAsNumber,
         marketId: Number(marketId.value),
         extraCostCny: extraCostCny.value === "" ? 0 : extraCostCny.valueAsNumber,
-        items: Array.from(profitLines.children, (line) => ({
-          productId: Number(line.querySelector('[name="productId"]').value),
-          skuCode: line.querySelector('[name="skuCode"]').value,
-          quantity: line.querySelector('[name="quantity"]').valueAsNumber,
-        })),
+        items: Array.from(profitLines.children, profitItem),
       },
     });
     if (sequence !== profitRequest) return;
@@ -2752,6 +2775,7 @@ profitForm.addEventListener("submit", async (event) => {
   } catch (error) {
     if (sequence !== profitRequest) return;
     alertMessage(status, error.message, "destructive");
+    if (error.status === 409) refreshProducts();
   } finally {
     if (sequence === profitRequest) {
       calculateProfit.disabled = false;

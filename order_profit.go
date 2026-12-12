@@ -28,6 +28,8 @@ type orderProfitInput struct {
 type orderProfitItem struct {
 	ProductID int64  `json:"productId"`
 	SKUCode   string `json:"skuCode"`
+	SKUNumber *int   `json:"skuNumber,omitempty"`
+	Revision  int64  `json:"revision,omitempty"`
 	Quantity  int    `json:"quantity"`
 }
 
@@ -74,21 +76,33 @@ func (input orderProfitInput) validate() error {
 		if item.ProductID <= 0 || item.SKUCode == "" || !fits(item.SKUCode, 80) || item.Quantity < 1 || item.Quantity > 1_000_000 {
 			return fmt.Errorf("第 %d 行需要选择商品和 SKU，并填写 1 到 100 万之间的整数数量", index+1)
 		}
+		if item.SKUNumber != nil && *item.SKUNumber < 1 {
+			return fmt.Errorf("第 %d 行的 SKU 序号须为正整数", index+1)
+		}
+		if item.Revision < 0 || (item.SKUNumber != nil && item.Revision == 0) {
+			return fmt.Errorf("第 %d 行请提供有效的商品版本号", index+1)
+		}
 	}
 	return nil
 }
 
 // Keep one row per requested line, including repeated SKUs and missing matches.
-// Legacy products can have duplicate codes. Match the first SKU in catalog order.
-const orderProfitSKUsSQL = `SELECT line.key, s.cost,
+// Code-only requests use the first indexed match. Numbered requests count all
+// SKUs in catalog order because legacy position values can have gaps.
+const orderProfitSKUsSQL = `SELECT line.key, COALESCE(p.revision, 0), s.cost,
 	CASE WHEN ?2 THEN COALESCE(json_extract(s.overrides, '$.carton'), json_extract(p.logistics, '$.carton'), '{}') END,
 	CASE WHEN ?2 THEN ` + skuUnitsPerCartonSQL + ` ELSE 0 END
 	FROM json_each(?1) AS line
-	LEFT JOIN skus s ON s.rowid=(
-		SELECT rowid FROM skus WHERE product_id=json_extract(line.value, '$.productId')
-		AND code=json_extract(line.value, '$.skuCode') ORDER BY position LIMIT 1
-	)
-	LEFT JOIN products p ON p.id=s.product_id
+	LEFT JOIN products p ON p.id=json_extract(line.value, '$.productId')
+	LEFT JOIN skus s ON s.rowid=CASE WHEN json_extract(line.value, '$.skuNumber') IS NULL THEN (
+		SELECT rowid FROM skus WHERE product_id=p.id AND code=json_extract(line.value, '$.skuCode')
+		ORDER BY position LIMIT 1
+	) ELSE (
+		SELECT sku_id FROM (
+			SELECT rowid AS sku_id, code, ROW_NUMBER() OVER (ORDER BY position) AS sku_number
+			FROM skus WHERE product_id=p.id
+		) WHERE sku_number=json_extract(line.value, '$.skuNumber') AND code=json_extract(line.value, '$.skuCode')
+	) END
 	ORDER BY line.key`
 
 func (data *store) orderProfit(ctx context.Context, input orderProfitInput) (orderProfitResult, error) {
@@ -139,12 +153,20 @@ func (data *store) orderProfit(ctx context.Context, input orderProfitInput) (ord
 	}
 	err = eachRow(ctx, tx, orderProfitSKUsSQL, []any{string(items), profile.FreightRate != nil}, func(row *sql.Rows) error {
 		var index, unitsPerCarton int
+		var revision int64
 		var cost sql.NullFloat64
 		var cartonJSON sql.RawBytes
-		if err := row.Scan(&index, &cost, &cartonJSON, &unitsPerCarton); err != nil {
+		if err := row.Scan(&index, &revision, &cost, &cartonJSON, &unitsPerCarton); err != nil {
 			return err
 		}
+		item := input.Items[index]
+		if item.Revision != 0 && item.Revision != revision {
+			return fmt.Errorf("第 %d 行：%w", index+1, errProductConflict)
+		}
 		if !cost.Valid {
+			if item.SKUNumber != nil {
+				return fmt.Errorf("%w：第 %d 行的 SKU 序号与编码不匹配", errOrderProfitInput, index+1)
+			}
 			return fmt.Errorf("%w：第 %d 行的商品或 SKU 已不存在", errOrderProfitInput, index+1)
 		}
 		unitCost := decimal(cost.Float64)
@@ -159,7 +181,7 @@ func (data *store) orderProfit(ctx context.Context, input orderProfitInput) (ord
 			unitCost.Add(unitCost, unitFreightCNY(unitsPerCarton, cartonVolume(carton), *profile.FreightRate))
 			unitCost.Add(unitCost, decimal(profile.FixedFee))
 		}
-		subtotal := new(big.Rat).Mul(unitCost, big.NewRat(int64(input.Items[index].Quantity), 1))
+		subtotal := new(big.Rat).Mul(unitCost, big.NewRat(int64(item.Quantity), 1))
 		totalCost.Add(totalCost, subtotal)
 		result.Items = append(result.Items, orderProfitLine{
 			UnitCostCNY: floatValue(unitCost),

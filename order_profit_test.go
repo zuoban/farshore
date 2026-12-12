@@ -82,10 +82,13 @@ func TestOrderProfit(t *testing.T) {
 			t.Fatalf("got %+v, want %+v", actual, want)
 		}
 	}
+	line := func(id int64, code string, quantity int) orderProfitItem {
+		return orderProfitItem{ProductID: id, SKUCode: code, Quantity: quantity}
+	}
 	input := orderProfitInput{
 		Currency: "CNY",
 		Received: new(0.0),
-		Items:    []orderProfitItem{{first.ID, "BLUE", 2}, {second.ID, "BLUE", 3}},
+		Items:    []orderProfitItem{line(first.ID, "BLUE", 2), line(second.ID, "BLUE", 3)},
 	}
 	check(input, orderProfitResult{
 		ExchangeRate: 1, RateInfo: quoteRateInfo{Source: "fixed"}, TotalCostCNY: 87.05, ProfitCNY: -87.05,
@@ -108,7 +111,7 @@ func TestOrderProfit(t *testing.T) {
 	// Repeated SKU lines keep their own quantities and the submitted order.
 	mixed := input
 	mixed.Items = []orderProfitItem{
-		{second.ID, "BLUE", 1}, {first.ID, `红色 "大号"`, 3}, {first.ID, "BLUE", 2}, {second.ID, "BLUE", 2},
+		line(second.ID, "BLUE", 1), line(first.ID, `红色 "大号"`, 3), line(first.ID, "BLUE", 2), line(second.ID, "BLUE", 2),
 	}
 	check(mixed, orderProfitResult{
 		ExchangeRate: 7, RateInfo: quoteRateInfo{Source: "manual"}, ReceivedCNY: 210, TotalCostCNY: 201, ProfitCNY: 9,
@@ -130,8 +133,8 @@ func TestOrderProfit(t *testing.T) {
 	if _, err := data.db.Exec(`UPDATE products SET logistics='{"unitsPerCarton":20}' WHERE id=?`, first.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := data.db.Exec(`INSERT INTO skus(product_id, position, code, name, cost, notes)
-		VALUES (?, 2, 'BLUE', '旧规格', 100, '')`, first.ID); err != nil {
+	if _, err := data.db.Exec(`INSERT INTO skus(product_id, position, code, name, cost, notes, overrides)
+		VALUES (?, 8, 'BLUE', '旧规格', 100, '', '{"carton":{"length":120,"width":40,"height":50},"unitsPerCarton":10}')`, first.ID); err != nil {
 		t.Fatal(err)
 	}
 	check(input, orderProfitResult{
@@ -142,6 +145,43 @@ func TestOrderProfit(t *testing.T) {
 			{26.35, 79.05, orderProfitLineDisplay{"26.35000000", "79.05"}},
 		},
 	})
+
+	// The third SKU has the same code as the first, but its own cost and packing.
+	numbered := orderProfitInput{Currency: "CNY", Received: new(300.0), MarketID: profile.ID, Items: []orderProfitItem{
+		line(first.ID, "BLUE", 1),
+		{ProductID: first.ID, SKUCode: "BLUE", SKUNumber: new(3), Revision: first.Revision, Quantity: 2},
+	}}
+	check(numbered, orderProfitResult{
+		ExchangeRate: 1, RateInfo: quoteRateInfo{Source: "fixed"}, ReceivedCNY: 300, TotalCostCNY: 255, ProfitCNY: 45,
+		Display: orderProfitDisplay{"300.00", "255.00", "45.00"},
+		Items: []orderProfitLine{
+			{27, 27, orderProfitLineDisplay{"27.00000000", "27.00"}},
+			{114, 228, orderProfitLineDisplay{"114.00000000", "228.00"}},
+		},
+	})
+	for _, n := range []int{-1, 0, 2, 4} {
+		numbered.Items[1].SKUNumber = &n
+		if response := sendProfit(numbered, http.StatusBadRequest); !strings.Contains(response.Body.String(), "第 2 行") {
+			t.Fatalf("expected the invalid SKU number %d on line 2: %s", n, response.Body)
+		}
+	}
+	numbered.Items[1].SKUNumber = new(3)
+	for _, revision := range []int64{0, -1} {
+		numbered.Items[1].Revision = revision
+		if response := sendProfit(numbered, http.StatusBadRequest); !strings.Contains(response.Body.String(), "第 2 行") {
+			t.Fatalf("expected the invalid revision %d on line 2: %s", revision, response.Body)
+		}
+	}
+	// The code still matches after the two BLUE variants trade places.
+	numbered.Items[1].Revision = first.Revision
+	first.SKUs = append(first.SKUs, first.SKUs[0])
+	first.SKUs[0] = sku{Code: "BLUE", Name: "旧规格", Cost: 100}
+	if err := data.saveProduct(t.Context(), &first, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if response := sendProfit(numbered, http.StatusConflict); !strings.Contains(response.Body.String(), "第 2 行") {
+		t.Fatalf("expected a stale SKU selection on line 2: %s", response.Body)
+	}
 
 	input.Received = nil
 	sendProfit(input, http.StatusBadRequest)
@@ -166,7 +206,7 @@ func TestOrderProfit(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(orderProfitInput{
-		Currency: "XTS", Received: new(100_000_000.01), Items: []orderProfitItem{{item.ID, "S", 1}, {item.ID, "S", 1}},
+		Currency: "XTS", Received: new(100_000_000.01), Items: []orderProfitItem{line(item.ID, "S", 1), line(item.ID, "S", 1)},
 	}, orderProfitResult{
 		ExchangeRate: 1_000_000.5, RateInfo: quoteRateInfo{Source: "manual"},
 		ReceivedCNY: 100_000_050_010_000, TotalCostCNY: 0.01, ProfitCNY: 100_000_050_010_000,
@@ -182,7 +222,7 @@ func TestOrderProfit(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(orderProfitInput{
-		Currency: "CNY", Received: new(0.0), MarketID: large.ID, Items: []orderProfitItem{{item.ID, "S", 3}},
+		Currency: "CNY", Received: new(0.0), MarketID: large.ID, Items: []orderProfitItem{line(item.ID, "S", 3)},
 	}, orderProfitResult{
 		ExchangeRate: 1, RateInfo: quoteRateInfo{Source: "fixed"}, TotalCostCNY: 3e16, ProfitCNY: -3e16,
 		Display: orderProfitDisplay{"0.00", "30000000000000000.02", "-30000000000000000.02"},
