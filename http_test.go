@@ -484,6 +484,7 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	}
 	send("GET", "/api/categories?workspace=other", "", nil, nil, 401)
 	send("GET", "/api/categories?workspace=%ZZ", "", nil, nil, 401)
+	send("GET", "/api/products/1/quotes.csv?revision=1&revision=2", "", nil, nil, http.StatusUnauthorized)
 	session := send("POST", "/api/session", "application/json", strings.NewReader(`{"code":"test-code"}`), nil, 204)
 	cookie := session.Result().Cookies()[0]
 	if !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode {
@@ -681,6 +682,7 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 		currentRevision + "&revision=" + oldRevision,
 		oldRevision + "&revision=" + currentRevision,
 		currentRevision + "&revision=" + currentRevision,
+		currentRevision + "&%72evision=" + oldRevision,
 		currentRevision + "&revision=",
 		currentRevision + "&revision=%ZZ",
 	} {
@@ -707,6 +709,7 @@ func TestCatalogAccessAndPersistence(t *testing.T) {
 	if err := json.Unmarshal(saved.Body.Bytes(), &item); err != nil {
 		t.Fatal(err)
 	}
+	send("GET", "/api/products?summary=0&%73ummary=1", "", nil, cookie, http.StatusBadRequest)
 	summary := send("GET", "/api/products?summary=1", "", nil, cookie, 200)
 	var summaries []productListItem
 	if err := json.Unmarshal(summary.Body.Bytes(), &summaries); err != nil || len(summaries) != 1 ||

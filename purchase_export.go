@@ -30,14 +30,10 @@ func (data *store) exportPurchaseLabels(ctx *gin.Context) {
 	if !ok {
 		return
 	}
-	var revision int64
-	if values, present := ctx.GetQueryArray("revision"); present {
-		var err error
-		revision, err = strconv.ParseInt(values[0], 10, 64)
-		if len(values) != 1 || err != nil || revision < 1 {
-			badRequest(ctx, errors.New("采购单版本无效"))
-			return
-		}
+	revision, valid := queryRevision(ctx)
+	if !valid {
+		badRequest(ctx, errors.New("采购单版本无效"))
+		return
 	}
 	content, err := data.purchaseLabelWorkbook(ctx.Request.Context(), id, revision)
 	if errors.Is(err, errPurchaseConflict) {

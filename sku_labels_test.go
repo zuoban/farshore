@@ -71,7 +71,10 @@ func TestSKULabelQR(t *testing.T) {
 		})
 	}
 
-	for _, query := range []string{"", strings.Repeat("A", 81), "%FF", "BOX-S&size=255", "BOX-S&size=421", "BOX-S&size=bad"} {
+	for _, query := range []string{
+		"", strings.Repeat("A", 81), "%FF", "BOX-S&size=255", "BOX-S&size=421", "BOX-S&size=bad",
+		"BOX-S&code=BOX-L", "BOX-S&%63ode=BOX-S", "BOX-S&size=256&size=420",
+	} {
 		request := httptest.NewRequest(http.MethodGet, path+query, nil)
 		request.AddCookie(cookie)
 		response := httptest.NewRecorder()

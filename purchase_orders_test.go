@@ -428,6 +428,11 @@ func TestPurchaseOrderHistory(t *testing.T) {
 			t.Fatalf("search %s missed the order: %s", query, listed.Body)
 		}
 	}
+	for _, query := range []string{
+		"?q=BOX&q=other", "?from=&from=2026-03-02", "?to=2026-03-01&to=", "?offset=0&offset=0",
+	} {
+		send(http.MethodGet, path+query, nil, http.StatusBadRequest)
+	}
 	for _, query := range []string{"?from=2026-03-02", "?to=2026-02-28", "?q=ete", "?q=L-u"} {
 		excluded := send(http.MethodGet, path+query, nil, http.StatusOK)
 		if !strings.Contains(excluded.Body.String(), `"items":[]`) {

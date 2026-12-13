@@ -39,7 +39,7 @@ ACCESS_CODE='替换为你自己的访问码' ./farshore
 
 同一地址切换到另一个数据库后，已打开的工作台会在请求时提示刷新，避免误改新库。直接调用 HTTP API 时，可在登录后从 `GET /api/session` 读取 `workspaceId`，在业务请求中附加 `workspace=<workspaceId>` 查询参数。标识不匹配时返回 `412`，未传此参数的请求沿用原有行为。
 
-业务请求中若重复传入 `workspace`，或查询参数的 URL 编码有误，服务会返回 `400` 并停止处理请求。
+业务请求中若重复传入 `workspace` 或 `revision`，或查询参数的 URL 编码有误，服务会返回 `400` 并停止处理请求。商品列表的 `summary`、SKU 二维码的 `code` 和 `size`、采购单列表的 `q`、`from`、`to` 和 `offset` 在各自接口中也只能传一次，即使值相同也会拒绝重复参数。
 
 服务默认监听回环 IP `127.0.0.1`。Docker 默认监听 `0.0.0.0`，启动时请提供 `ACCESS_CODE`，或在外部已有访问控制时显式设置 `ALLOW_UNAUTHENTICATED=true`。已有的 Docker 部署在升级后也需要满足这一配置。
 

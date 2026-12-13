@@ -49,36 +49,20 @@ func newRouter(data *store, gate *access, rates *exchangeRates, mcpToken string,
 	api.DELETE("/session", gate.logout)
 
 	private := api.Group("")
-	private.Use(gate.protect, func(ctx *gin.Context) {
-		// URL.Query silently drops malformed pairs, including workspace and revision guards.
-		query, err := url.ParseQuery(ctx.Request.URL.RawQuery)
-		if err != nil {
-			ctx.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "查询参数格式有误"})
-			return
-		}
-		if len(query["workspace"]) > 1 {
-			ctx.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "查询参数 workspace 不能重复"})
-			return
-		}
-		if ids, present := query["workspace"]; present && ids[0] != data.workspaceID {
-			ctx.AbortWithStatusJSON(http.StatusPreconditionFailed, gin.H{"error": "工作台已切换数据库，请刷新页面后重试"})
-			return
-		}
-		ctx.Next()
-	})
-	private.GET("/products", data.listProducts)
+	private.Use(gate.protect, data.checkQuery)
+	private.GET("/products", uniqueQueryParams("summary"), data.listProducts)
 	private.POST("/products", data.writeProduct)
 	private.POST("/products/export", data.exportProductArchive)
 	private.POST("/products/import", data.importProductArchive)
 	private.GET("/products/:id", data.getProduct)
 	private.PUT("/products/:id", data.writeProduct)
-	private.DELETE("/products/:id", uniqueQueryParams("revision"), data.deleteProduct)
+	private.DELETE("/products/:id", data.deleteProduct)
 	private.POST("/products/:id/copy", data.copyProduct)
-	private.GET("/products/:id/quotes", uniqueQueryParams("sku", "skuNumber", "revision"), data.productQuotes)
+	private.GET("/products/:id/quotes", uniqueQueryParams("sku", "skuNumber"), data.productQuotes)
 	private.GET("/products/:id/quotes.csv", data.exportProductQuotes)
-	private.GET("/sku-label-qr", skuLabelQR)
+	private.GET("/sku-label-qr", uniqueQueryParams("code", "size"), skuLabelQR)
 	private.POST("/order-profit", data.calculateOrderProfit)
-	private.GET("/purchase-orders", data.listPurchaseOrders)
+	private.GET("/purchase-orders", uniqueQueryParams("q", "from", "to", "offset"), data.listPurchaseOrders)
 	private.POST("/purchase-orders", data.writePurchaseOrder)
 	private.GET("/purchase-orders/:id", data.getPurchaseOrder)
 	private.GET("/purchase-orders/:id/labels.xlsx", data.exportPurchaseLabels)
@@ -98,9 +82,29 @@ func newRouter(data *store, gate *access, rates *exchangeRates, mcpToken string,
 	private.GET("/shipping-marks", data.listShippingMarks)
 	private.POST("/shipping-marks", data.writeShippingMark)
 	private.PUT("/shipping-marks/:id", data.writeShippingMark)
-	private.DELETE("/shipping-marks/:id", uniqueQueryParams("revision"), data.deleteShippingMark)
+	private.DELETE("/shipping-marks/:id", data.deleteShippingMark)
 	registerMCP(router, private, data, rates, mcpToken)
 	return router, nil
+}
+
+// URL.Query silently drops malformed pairs, including workspace and revision guards.
+func (data *store) checkQuery(ctx *gin.Context) {
+	query, err := url.ParseQuery(ctx.Request.URL.RawQuery)
+	if err != nil {
+		ctx.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "查询参数格式有误"})
+		return
+	}
+	for _, name := range []string{"workspace", "revision"} {
+		if len(query[name]) > 1 {
+			ctx.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "查询参数 " + name + " 不能重复"})
+			return
+		}
+	}
+	if ids, present := query["workspace"]; present && ids[0] != data.workspaceID {
+		ctx.AbortWithStatusJSON(http.StatusPreconditionFailed, gin.H{"error": "工作台已切换数据库，请刷新页面后重试"})
+		return
+	}
+	ctx.Next()
 }
 
 // Gin's scalar query helpers take the first value even when later values disagree.
@@ -114,6 +118,16 @@ func uniqueQueryParams(names ...string) gin.HandlerFunc {
 		}
 		ctx.Next()
 	}
+}
+
+// After checkQuery, (0, true) means omitted. Explicit zero is always invalid.
+func queryRevision(ctx *gin.Context) (int64, bool) {
+	raw, present := ctx.GetQuery("revision")
+	if !present {
+		return 0, true
+	}
+	revision, err := strconv.ParseInt(raw, 10, 64)
+	return revision, err == nil && revision > 0
 }
 
 func requestHeaders(ctx *gin.Context) {
@@ -365,8 +379,8 @@ func (data *store) deleteProduct(ctx *gin.Context) {
 	if !ok {
 		return
 	}
-	revision, err := strconv.ParseInt(ctx.Query("revision"), 10, 64)
-	if err != nil || revision < 1 {
+	revision, valid := queryRevision(ctx)
+	if !valid || revision == 0 {
 		ctx.JSON(http.StatusPreconditionRequired, gin.H{"error": "请先读取最新商品，删除时须提供其版本号"})
 		return
 	}
@@ -560,14 +574,12 @@ func (data *store) productQuotes(ctx *gin.Context) {
 		}
 		selection.number = number
 	}
-	if raw, supplied := ctx.GetQuery("revision"); supplied || selection.number != 0 {
-		revision, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || revision < 1 {
-			ctx.JSON(http.StatusPreconditionRequired, gin.H{"error": "请先读取最新商品，按序号报价时须提供其版本号"})
-			return
-		}
-		selection.revision = revision
+	revision, valid := queryRevision(ctx)
+	if !valid || (selection.number != 0 && revision == 0) {
+		ctx.JSON(http.StatusPreconditionRequired, gin.H{"error": "请先读取最新商品，按序号报价时须提供其版本号"})
+		return
 	}
+	selection.revision = revision
 	result, err := data.quotesForSKU(ctx.Request.Context(), id, selection)
 	if err != nil {
 		storageError(ctx, err)
@@ -638,14 +650,10 @@ func (data *store) deleteShippingMark(ctx *gin.Context) {
 		badRequest(ctx, errors.New("删除唛头时请在查询参数中提供版本号，请求体不能包含字段"))
 		return
 	}
-	var revision int64
-	if raw, supplied := ctx.GetQuery("revision"); supplied {
-		var err error
-		revision, err = strconv.ParseInt(raw, 10, 64)
-		if err != nil || revision < 1 {
-			badRequest(ctx, errors.New("唛头版本号须为正整数"))
-			return
-		}
+	revision, valid := queryRevision(ctx)
+	if !valid {
+		badRequest(ctx, errors.New("唛头版本号须为正整数"))
+		return
 	}
 	if err := changed(data.db.ExecContext(ctx.Request.Context(),
 		`DELETE FROM shipping_marks WHERE id=?1 AND (?2=0 OR revision=?2)`, id, revision)); err != nil {
