@@ -2,7 +2,7 @@ FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS frontend
 
 WORKDIR /src/frontend
 COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci
+RUN npm ci --ignore-scripts
 COPY frontend/ ./
 COPY web/index.html /src/web/index.html
 RUN npm run build

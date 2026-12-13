@@ -32,7 +32,7 @@ jobs:
           node-version: '22'
       - name: Build frontend
         run: |
-          npm --prefix frontend ci
+          npm --prefix frontend ci --ignore-scripts
           make frontend-build
       - name: Run tests
         run: go test -race ./...

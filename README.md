@@ -9,7 +9,7 @@ Farshore 是一个单用户跨境商品工作台，使用 Go、Gin 和 SQLite。
 从源码开发和构建需要 Go 1.26 或更新版本，以及 Node.js 22.12 或更新版本。
 
 ```sh
-npm --prefix frontend ci
+npm --prefix frontend ci --ignore-scripts
 make dev
 ```
 
