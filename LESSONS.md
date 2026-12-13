@@ -4,6 +4,7 @@
 
 - 锁文件固定包的内容，安装时仍可能执行包声明的脚本。开发、CI 和 Docker 都用 `npm ci --ignore-scripts` 安装，再显式构建。升级依赖时检查锁文件中的下载来源、完整性摘要和 `hasInstallScript`，核对脚本的实际用途。
 - 验证依赖变更时用干净目录安装并运行 `make frontend-build`。已有的 `node_modules` 或 `web/dist` 可能掩盖缺失的依赖。Go 会嵌入构建产物，因此要先构建前端再测试 Go。
+- 遇到 GitHub Actions 的 Node.js 弃用警告，先查对应 Action 的 `action.yml` 中的 `runs.using`。`setup-node` 的 `node-version` 只控制项目构建用的 Node.js。升级 Action 时核对官方发布标签对应的完整提交 SHA、运行器最低版本和缓存默认值，再检查 CI 日志中的构建版本和警告。
 
 ## 请求参数与版本号
 
