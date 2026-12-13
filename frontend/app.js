@@ -52,7 +52,7 @@ const workspaceTabs = new Map();
 const workspaceTabsElement = byId("workspace-tabs");
 const tabsRoot = createRoot(workspaceTabsElement);
 new ResizeObserver(([entry]) => {
-  byId("catalog").style.setProperty("--workspace-tabs-height", `${entry.borderBoxSize[0].blockSize}px`);
+  workspace.style.setProperty("--workspace-tabs-height", `${entry.borderBoxSize[0].blockSize}px`);
 }).observe(workspaceTabsElement, { box: "border-box" });
 const categoriesRoot = createRoot(byId("category-list"));
 const marketTableRoot = createRoot(byId("market-table"));

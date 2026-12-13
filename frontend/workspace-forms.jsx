@@ -87,25 +87,25 @@ export function PurchaseFilters({ dates }) {
   );
 }
 
-const purchaseEmptyClass = "tw:min-h-0 tw:items-start tw:border-t tw:px-6 tw:py-4 tw:text-start tw:max-[760px]:px-4";
+const purchaseEmptyClass = "tw:min-h-0 tw:items-start tw:border-t tw:px-5 tw:py-5 tw:text-start tw:max-[760px]:px-4";
 
 export function PurchaseForm({ dateRef }) {
   return (
     <form id="purchase-form" hidden>
       <FieldSet id="purchase-fields">
-        <Card as="section" className="profit-panel" aria-labelledby="purchase-info-title">
+        <Card as="section" className="tw:p-5 tw:max-[760px]:p-4" aria-labelledby="purchase-info-title">
           <h2 id="purchase-info-title">采购信息</h2>
           <div className="purchase-info">
             <PurchaseDatePicker ref={dateRef} name="date" label="采购日期" required />
             <EditorField id="purchase-supplier" label="供应商">
               <Input id="purchase-supplier" name="supplier" maxLength={120} required />
             </EditorField>
-            <EditorField id="purchase-shipping-mark" label="唛头（选填）">
+            <EditorField id="purchase-shipping-mark" label="唛头（选填）" className="purchase-mark">
               <NativeSelect id="purchase-shipping-mark" name="shippingMarkId" aria-describedby="purchase-mark-hint" />
               <FieldDescription id="purchase-mark-hint" className="tw:text-xs">保存后用于导出箱唛</FieldDescription>
             </EditorField>
             <EditorField id="purchase-notes" label="备注（选填）" className="tw:col-span-full">
-              <Textarea id="purchase-notes" name="notes" rows={2} maxLength={2000} />
+              <Textarea id="purchase-notes" name="notes" rows={2} maxLength={2000} className="tw:field-sizing-content tw:max-h-48" />
             </EditorField>
           </div>
         </Card>
@@ -118,6 +118,10 @@ export function PurchaseForm({ dateRef }) {
               <PlusIcon className="icon" aria-hidden="true" />添加 SKU
             </Button>
           </div>
+          <div className="purchase-columns" aria-hidden="true">
+            <span>商品 / SKU</span><span>数量（件）</span><span>装箱信息</span>
+            <span>采购单价（CNY）</span><span>小计（CNY）</span><span>操作</span>
+          </div>
           <div id="purchase-lines" />
           <Empty id="purchase-lines-empty" className={purchaseEmptyClass} hidden>
             <EmptyDescription>选择「添加 SKU」，可跨商品勾选采购明细</EmptyDescription>
@@ -125,11 +129,14 @@ export function PurchaseForm({ dateRef }) {
           <Empty id="purchase-catalog-empty" className={purchaseEmptyClass} hidden>
             <EmptyDescription>先在<a href="#products/new">商品档案中添加 SKU</a>，再填写采购明细</EmptyDescription>
           </Empty>
-          <div className="purchase-total">
-            <span id="purchase-cartons">合计 0 箱</span><span>采购合计</span><strong id="purchase-total">0.00</strong><small>CNY</small>
-          </div>
         </Card>
-        <div className="tw:flex tw:gap-2"><Button id="save-purchase" type="submit" busyIndicator>保存采购单</Button></div>
+        <Card as="footer" className="purchase-total tw:border-0">
+          <div className="purchase-summary" role="status">
+            <span id="purchase-cartons">合计 0 箱</span>
+            <span className="purchase-amount">采购合计 <span><strong id="purchase-total">0.00</strong> <small>CNY</small></span></span>
+          </div>
+          <Button id="save-purchase" type="submit" busyIndicator>保存采购单</Button>
+        </Card>
       </FieldSet>
       <StatusAlert id="purchase-form-status" className="quote-status tw:mt-3" hidden />
     </form>

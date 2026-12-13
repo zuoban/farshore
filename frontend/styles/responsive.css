@@ -149,6 +149,13 @@
   .dialog-header, .dialog-footer, .dialog-body, .purchase-picker-tools { @apply tw:px-3; }
   .dialog-error { @apply tw:mx-3; }
   .editor-header { @apply tw:grid-cols-1 tw:justify-items-start; }
+  #purchase-editor .editor-header {
+    grid-template-columns: minmax(0, 1fr) auto;
+    @apply tw:gap-y-1 tw:mb-4 tw:pb-3;
+  }
+  #purchase-editor .back-link { @apply tw:col-auto; }
+  #purchase-editor-title { @apply tw:col-span-full; }
+  #export-purchase-labels { @apply tw:col-start-2 tw:row-start-1 tw:justify-self-end; }
   .section-nav { @apply tw:gap-0; }
   .section-nav [data-slot="button"] { @apply tw:px-2; }
   .product-form-footer { @apply tw:px-2; }
@@ -158,6 +165,7 @@
 }
 
 @media (max-height: 520px) {
+  .purchase-total, .purchase-columns { @apply tw:static; }
   [data-slot="dialog-content"]:is(.form-dialog-content, .command-palette) { max-height: calc(100dvh - 16px); }
   .dialog-form { max-height: calc(100dvh - 18px); }
 }
