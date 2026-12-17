@@ -102,7 +102,7 @@ export function PurchaseForm({ dateRef }) {
             </EditorField>
             <EditorField id="purchase-shipping-mark" label="唛头（选填）" className="purchase-mark">
               <NativeSelect id="purchase-shipping-mark" name="shippingMarkId" aria-describedby="purchase-mark-hint" />
-              <FieldDescription id="purchase-mark-hint" className="tw:text-xs">保存后用于导出箱唛</FieldDescription>
+              <FieldDescription id="purchase-mark-hint" className="tw:text-xs">保存后用于导出箱唛和海关清单</FieldDescription>
             </EditorField>
             <EditorField id="purchase-notes" label="备注（选填）" className="tw:col-span-full">
               <Textarea id="purchase-notes" name="notes" rows={2} maxLength={2000} className="tw:field-sizing-content tw:max-h-48" />

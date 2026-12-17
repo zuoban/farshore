@@ -170,7 +170,7 @@ func initializeStore(db *sql.DB) error {
 	if _, err := tx.Exec(schema); err != nil {
 		return err
 	}
-	var legacyShippingMark, shippingMarkRevision, purchasePacking, purchaseSKUNotes bool
+	var legacyShippingMark, shippingMarkRevision, purchasePacking, purchaseSKUNotes, purchaseCarton bool
 	var marketFreight, marketDiscount, marketFixedFeeCNY, legacyMarketRate, legacyAutoRate, legacyProductFreight, productLogistics, legacySKUs, legacyCategory, productRevision, purchaseProductID bool
 	if err := tx.QueryRow(`SELECT
 		EXISTS(SELECT 1 FROM pragma_table_info('markets') WHERE name = 'freight_rate'),
@@ -187,10 +187,11 @@ func initializeStore(db *sql.DB) error {
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'shipping_mark'),
 		EXISTS(SELECT 1 FROM pragma_table_info('shipping_marks') WHERE name = 'revision'),
 		EXISTS(SELECT 1 FROM pragma_table_info('purchase_order_lines') WHERE name = 'units_per_carton'),
-		EXISTS(SELECT 1 FROM pragma_table_info('purchase_order_lines') WHERE name = 'sku_notes')`).
+		EXISTS(SELECT 1 FROM pragma_table_info('purchase_order_lines') WHERE name = 'sku_notes'),
+		EXISTS(SELECT 1 FROM pragma_table_info('purchase_order_lines') WHERE name = 'carton')`).
 		Scan(&marketFreight, &marketDiscount, &marketFixedFeeCNY, &legacyMarketRate, &legacyAutoRate, &legacyProductFreight,
 			&productLogistics, &legacySKUs, &legacyCategory, &productRevision, &purchaseProductID, &legacyShippingMark,
-			&shippingMarkRevision, &purchasePacking, &purchaseSKUNotes); err != nil {
+			&shippingMarkRevision, &purchasePacking, &purchaseSKUNotes, &purchaseCarton); err != nil {
 		return err
 	}
 	if !shippingMarkRevision {
@@ -293,6 +294,14 @@ func initializeStore(db *sql.DB) error {
 			UPDATE purchase_order_lines AS line SET units_per_carton=COALESCE((
 				SELECT MAX(` + skuUnitsPerCartonSQL + `)` + purchaseSKUMatch + `
 			), 0);`); err != nil {
+			return err
+		}
+	}
+	if !purchaseCarton {
+		if _, err := tx.Exec(`ALTER TABLE purchase_order_lines ADD COLUMN carton TEXT NOT NULL DEFAULT '{}';
+			UPDATE purchase_order_lines AS line SET carton=COALESCE((
+				SELECT MAX(` + skuCartonSQL + `)` + purchaseSKUMatch + `
+			), '{}');`); err != nil {
 			return err
 		}
 	}
@@ -421,6 +430,11 @@ func (data *store) products(ctx context.Context, id int64) ([]product, error) {
 }
 
 const skuUnitsPerCartonSQL = `COALESCE(json_extract(s.overrides, '$.unitsPerCarton'), json_extract(p.logistics, '$.unitsPerCarton'), 0)`
+
+const skuCartonSQL = `COALESCE(
+	CASE WHEN json_type(s.overrides, '$.carton')='object' THEN json_extract(s.overrides, '$.carton') END,
+	CASE WHEN json_type(p.logistics, '$.carton')='object' THEN json_extract(p.logistics, '$.carton') END,
+	'{}')`
 
 type skuListItem struct {
 	Code           string  `json:"code"`

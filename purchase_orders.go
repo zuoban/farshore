@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -38,6 +39,7 @@ CREATE TABLE IF NOT EXISTS purchase_order_lines (
 	sku_notes TEXT NOT NULL DEFAULT '',
 	quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 1000000),
 	units_per_carton INTEGER NOT NULL DEFAULT 0,
+	carton TEXT NOT NULL DEFAULT '{}',
 	unit_price_10000 INTEGER NOT NULL CHECK (unit_price_10000 BETWEEN 0 AND 1000000000000),
 	PRIMARY KEY (order_id, line_number)
 );
@@ -83,17 +85,18 @@ type purchaseOrder struct {
 }
 
 type purchaseLine struct {
-	Number         int    `json:"number"`
-	ProductID      int64  `json:"productId,omitempty"`
-	ProductName    string `json:"productName"`
-	SKUCode        string `json:"skuCode"`
-	SKUName        string `json:"skuName"`
-	SKUNotes       string `json:"-"`
-	Quantity       int64  `json:"quantity"`
-	UnitsPerCarton int64  `json:"unitsPerCarton"`
-	CartonCount    int64  `json:"cartonCount,omitempty"`
-	UnitPrice10000 int64  `json:"unitPrice10000"`
-	nameSpan       int    // Number of rows sharing a name cell, set on the last row.
+	Number         int        `json:"number"`
+	ProductID      int64      `json:"productId,omitempty"`
+	ProductName    string     `json:"productName"`
+	SKUCode        string     `json:"skuCode"`
+	SKUName        string     `json:"skuName"`
+	SKUNotes       string     `json:"-"`
+	Quantity       int64      `json:"quantity"`
+	UnitsPerCarton int64      `json:"unitsPerCarton"`
+	Carton         dimensions `json:"-"`
+	CartonCount    int64      `json:"cartonCount,omitempty"`
+	UnitPrice10000 int64      `json:"unitPrice10000"`
+	nameSpan       int        // Number of rows sharing a name cell, set on the last row.
 }
 
 func (line purchaseLine) subtotalCents() int64 {
@@ -271,10 +274,14 @@ func readPurchaseOrder(ctx context.Context, tx *sql.Tx, id int64) (purchaseOrder
 	if mark.ID != 0 {
 		item.ShippingMark = &mark
 	}
-	err = eachRow(ctx, tx, `SELECT line_number, COALESCE(product_id, 0), product_name, sku_code, sku_name, sku_notes, quantity, unit_price_10000, units_per_carton
+	err = eachRow(ctx, tx, `SELECT line_number, COALESCE(product_id, 0), product_name, sku_code, sku_name, sku_notes, quantity, unit_price_10000, units_per_carton, carton
 		FROM purchase_order_lines WHERE order_id=? ORDER BY line_number`, []any{id}, func(row *sql.Rows) error {
 		var line purchaseLine
-		if err := row.Scan(&line.Number, &line.ProductID, &line.ProductName, &line.SKUCode, &line.SKUName, &line.SKUNotes, &line.Quantity, &line.UnitPrice10000, &line.UnitsPerCarton); err != nil {
+		var cartonJSON string
+		if err := row.Scan(&line.Number, &line.ProductID, &line.ProductName, &line.SKUCode, &line.SKUName, &line.SKUNotes, &line.Quantity, &line.UnitPrice10000, &line.UnitsPerCarton, &cartonJSON); err != nil {
+			return err
+		}
+		if err := json.Unmarshal([]byte(cartonJSON), &line.Carton); err != nil {
 			return err
 		}
 		if line.UnitsPerCarton > 0 {
@@ -502,9 +509,13 @@ func (data *store) savePurchaseOrder(ctx context.Context, id int64, input purcha
 		if line.Number != 0 {
 			continue
 		}
+		cartonJSON, err := json.Marshal(line.Carton)
+		if err != nil {
+			return 0, err
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO purchase_order_lines
-			(order_id, line_number, product_id, product_name, sku_code, sku_name, sku_notes, quantity, unit_price_10000, units_per_carton) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, index+1, line.ProductID, line.ProductName, line.SKUCode, line.SKUName, line.SKUNotes, line.Quantity, line.UnitPrice10000, line.UnitsPerCarton); err != nil {
+			(order_id, line_number, product_id, product_name, sku_code, sku_name, sku_notes, quantity, unit_price_10000, units_per_carton, carton) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, index+1, line.ProductID, line.ProductName, line.SKUCode, line.SKUName, line.SKUNotes, line.Quantity, line.UnitPrice10000, line.UnitsPerCarton, string(cartonJSON)); err != nil {
 			return 0, err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO purchase_line_images(order_id, line_number, media_type, content)
@@ -557,11 +568,17 @@ func purchaseLineSnapshot(ctx context.Context, tx *sql.Tx, entry purchaseLineInp
 		if !exists {
 			return line, sql.ErrNoRows
 		}
-	} else if err := tx.QueryRowContext(ctx, `SELECT p.id, p.name, s.code, s.name, s.notes, `+skuUnitsPerCartonSQL+`
+	} else {
+		var cartonJSON string
+		if err := tx.QueryRowContext(ctx, `SELECT p.id, p.name, s.code, s.name, s.notes, `+skuUnitsPerCartonSQL+`, `+skuCartonSQL+`
 		FROM skus s JOIN products p ON p.id=s.product_id AND (?1=0 OR p.revision=?1)
 		`+purchaseSKUFilterSQL, entry.Revision, entry.ProductID, entry.SKUCode).
-		Scan(&line.ProductID, &line.ProductName, &line.SKUCode, &line.SKUName, &line.SKUNotes, &line.UnitsPerCarton); err != nil {
-		return line, err
+			Scan(&line.ProductID, &line.ProductName, &line.SKUCode, &line.SKUName, &line.SKUNotes, &line.UnitsPerCarton, &cartonJSON); err != nil {
+			return line, err
+		}
+		if err := json.Unmarshal([]byte(cartonJSON), &line.Carton); err != nil {
+			return line, err
+		}
 	}
 	line.Quantity = entry.Quantity
 	line.UnitPrice10000 = *entry.UnitPrice10000

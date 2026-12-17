@@ -18,9 +18,9 @@ export function ListTable({ columns, bodyId, children, ...region }) {
   );
 }
 
-export function ListRow({ columns, heading, cells = [], children }) {
+export function ListRow({ columns, heading, cells = [], selected = false, children }) {
   return (
-    <TableRow role="row">
+    <TableRow role="row" data-state={selected ? "selected" : undefined}>
       <TableHead role="rowheader" scope="row" className="row-heading">{heading}</TableHead>
       {cells.map((content, index) => {
         const { label, numeric, action, cellClassName } = columns[index + 1];

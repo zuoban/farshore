@@ -136,6 +136,7 @@ let skuLabelItems;
 let skuLabelRequest = 0;
 const purchaseForm = byId("purchase-form");
 const setLabelExport = bindReportExport("export-purchase-labels", "purchase-load-status");
+const setCustomsExport = bindReportExport("export-purchase-customs", "purchase-load-status");
 bindCatalogValidation(purchaseForm);
 const purchaseLines = byId("purchase-lines");
 const purchaseFilters = byId("purchase-filters");
@@ -144,7 +145,8 @@ const purchasePagesRoot = createRoot(purchasePages);
 const purchaseListPath = "/purchase-orders";
 const purchasesPerPage = 50;
 const maxPurchaseLines = 100;
-const purchaseState = { listRequest: 0, editorRequest: 0, offset: 0, filters: "", order: null, catalogDirty: false };
+const purchaseSelection = new Set();
+const purchaseState = { listRequest: 0, editorRequest: 0, offset: 0, filters: "", order: null, items: [], exportController: null, exportError: "", catalogDirty: false };
 const purchaseSkuDialog = byId("purchase-sku-dialog");
 const purchaseSkuRoot = createRoot(byId("purchase-sku-picker"));
 const rateAutoSyncRoot = createRoot(byId("rate-auto-sync"));
@@ -420,7 +422,7 @@ function navigate(focusHeading = false) {
   if (navView === "purchase-orders" && !revisit) {
     purchaseState.editorRequest++;
     if (purchaseRoute) openPurchaseEditor(purchaseRoute[1]);
-    else setLabelExport();
+    else setPurchaseExports();
   }
   for (const view of views) {
     const panel = byId(view);
@@ -1002,11 +1004,72 @@ function showOrderProfit(result, currency) {
   byId("profit-result").hidden = false;
 }
 
+function setPurchaseExports(key, revision) {
+  const number = key ? purchaseNumber(key) : "";
+  setLabelExport(key ? `${purchaseListPath}/${key}/labels.xlsx?revision=${revision}` : undefined, `${number}-labels.xlsx`);
+  setCustomsExport(key ? `${purchaseListPath}/${key}/customs.xlsx?revision=${revision}` : undefined, `${number}-customs.xlsx`);
+  byId("purchase-export-actions").hidden = !key;
+}
+
+function renderPurchaseList() {
+  const show = purchaseState.items.length > 0 || purchaseSelection.size > 0;
+  purchaseTableRoot.render(show ? createElement(PurchaseTable, {
+    items: purchaseState.items,
+    selection: new Set(purchaseSelection),
+    exporting: Boolean(purchaseState.exportController),
+    exportError: purchaseState.exportError,
+    onSelect(ids, checked) {
+      purchaseState.exportError = "";
+      for (const id of ids) {
+        if (checked) purchaseSelection.add(id);
+        else purchaseSelection.delete(id);
+      }
+      renderPurchaseList();
+    },
+    onClearSelection() {
+      purchaseState.exportError = "";
+      purchaseSelection.clear();
+      if (!purchaseState.items.length) purchaseFilters.elements.q.focus();
+      renderPurchaseList();
+    },
+    onExport: exportSelectedPurchaseCustoms,
+  }) : null);
+  if (byId("purchase-list-status").hidden && byId("purchase-list-error").hidden) {
+    byId("purchase-table").hidden = !show;
+  }
+}
+
+async function exportSelectedPurchaseCustoms() {
+  if (purchaseState.exportController || !purchaseSelection.size) return;
+  const ids = [...purchaseSelection];
+  const controller = new AbortController();
+  const { signal } = controller;
+  purchaseState.exportController = controller;
+  purchaseState.exportError = "";
+  renderPurchaseList();
+  try {
+    const blob = await request(`${purchaseListPath}/customs.xlsx`, { method: "POST", body: { ids }, signal }, "blob");
+    if (!signal.aborted && !workspace.hidden) downloadBlob(blob, `farshore-customs-${ids.length}.xlsx`);
+  } catch (error) {
+    if (!signal.aborted && !workspace.hidden) {
+      const reason = error.status ? error.message : "请检查网络连接后重试";
+      purchaseState.exportError = `导出失败，${reason}`;
+    }
+  } finally {
+    if (purchaseState.exportController === controller) {
+      purchaseState.exportController = null;
+      renderPurchaseList();
+    }
+  }
+}
+
 function resetPurchases() {
-  setLabelExport();
+  setPurchaseExports();
+  purchaseState.exportController?.abort();
+  purchaseSelection.clear();
   purchaseState.listRequest++;
   purchaseState.editorRequest++;
-  Object.assign(purchaseState, { offset: 0, filters: "", order: null });
+  Object.assign(purchaseState, { offset: 0, filters: "", order: null, items: [], exportController: null, exportError: "" });
   purchaseFilters.reset();
   purchaseForm.reset();
   closeFormDialog(purchaseSkuDialog);
@@ -1035,8 +1098,10 @@ async function loadPurchaseOrders() {
       purchaseState.offset = Math.max(0, offset - purchasesPerPage);
       return loadPurchaseOrders();
     }
+    purchaseState.items = result.items;
+    status.hidden = true;
     flushSync(() => {
-      purchaseTableRoot.render(result.items.length ? createElement(PurchaseTable, { items: result.items }) : null);
+      renderPurchaseList();
       purchasePagesRoot.render(offset || result.hasMore ? createElement(Pagination, {
         label: "采购单分页",
         status: `第 ${offset / purchasesPerPage + 1} 页`,
@@ -1046,11 +1111,9 @@ async function loadPurchaseOrders() {
         onNext: () => changePurchasePage(1),
       }) : null);
     });
-    byId("purchase-table").hidden = !result.items.length;
     byId("purchase-empty").hidden = Boolean(result.items.length);
     byId("purchase-empty-title").textContent = filters ? "没有符合条件的采购单" : "还没有采购单";
     purchasePages.hidden = !offset && !result.hasMore;
-    status.hidden = true;
   } catch (error) {
     if (sequence === purchaseState.listRequest && state.view === "purchase-orders" && !workspace.hidden) {
       status.hidden = true;
@@ -1111,7 +1174,7 @@ async function openPurchaseEditor(key) {
   const sequence = purchaseState.editorRequest;
   const status = byId("purchase-load-status");
   const isNew = key === "new";
-  setLabelExport();
+  setPurchaseExports();
   purchaseForm.hidden = true;
   setButtonBusy(byId("save-purchase"), false);
   purchaseForm.reset();
@@ -1129,7 +1192,7 @@ async function openPurchaseEditor(key) {
     const currentMarks = markVersion === shippingMarkState.itemsVersion ? marks : shippingMarkState.items.values();
     renderPurchaseMarks(currentMarks, item?.shippingMark ? "saved" : "0");
     if (item?.lines.length) {
-      setLabelExport(`${purchaseListPath}/${key}/labels.xlsx?revision=${item.revision}`, `${purchaseNumber(key)}-labels.xlsx`);
+      setPurchaseExports(key, item.revision);
     }
     purchaseForm.elements.date.value = item?.date || localPurchaseDate();
     fillForm(purchaseForm, item || {}, ["supplier", "notes"]);
@@ -2924,9 +2987,9 @@ purchaseLines.addEventListener("change", (event) => {
   }
 });
 function purchaseEdited() {
-  if (byId("export-purchase-labels").hidden) return;
-  setLabelExport();
-  alertMessage(byId("purchase-load-status"), "采购单有未保存的更改，保存后可导出最新标签。");
+  if (byId("purchase-export-actions").hidden) return;
+  setPurchaseExports();
+  alertMessage(byId("purchase-load-status"), "采购单有未保存的更改，保存后可导出最新标签或海关清单。");
 }
 
 purchaseForm.addEventListener("input", (event) => {

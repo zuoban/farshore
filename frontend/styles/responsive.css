@@ -155,7 +155,7 @@
   }
   #purchase-editor .back-link { @apply tw:col-auto; }
   #purchase-editor-title { @apply tw:col-span-full; }
-  #export-purchase-labels { @apply tw:col-start-2 tw:row-start-1 tw:justify-self-end; }
+  #purchase-export-actions { @apply tw:col-span-full tw:justify-self-start tw:mt-1; }
   .section-nav { @apply tw:gap-0; }
   .section-nav [data-slot="button"] { @apply tw:px-2; }
   .product-form-footer { @apply tw:px-2; }

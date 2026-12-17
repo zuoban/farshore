@@ -48,8 +48,12 @@ func (data *store) exportPurchaseLabels(ctx *gin.Context) {
 		storageError(ctx, err)
 		return
 	}
+	writeExcel(ctx, fmt.Sprintf("CG-%06d-labels.xlsx", id), content)
+}
+
+func writeExcel(ctx *gin.Context, filename string, content *bytes.Buffer) {
 	ctx.Header("Cache-Control", "no-store")
-	ctx.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="CG-%06d-labels.xlsx"`, id))
+	ctx.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
 	ctx.Data(http.StatusOK, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", content.Bytes())
 }
 
@@ -59,10 +63,87 @@ type purchaseLabelPhoto struct {
 	size   int // Nonzero when the image is in the temporary file.
 }
 
+type purchasePhotoBuffer struct {
+	spill       *os.File
+	offset      int64
+	memoryLimit int
+}
+
+func (buf *purchasePhotoBuffer) close() {
+	if buf.spill != nil {
+		buf.spill.Close()
+		os.Remove(buf.spill.Name())
+		buf.spill = nil
+	}
+}
+
+func (buf *purchasePhotoBuffer) store(mediaType string, content []byte) (purchaseLabelPhoto, error) {
+	photo := purchaseLabelPhoto{upload: upload{mediaType: mediaType}}
+	// RawBytes expires at the next row. Only copy photos kept in memory.
+	if len(content) <= buf.memoryLimit {
+		photo.content = bytes.Clone(content)
+		buf.memoryLimit -= len(content)
+		return photo, nil
+	}
+	if buf.spill == nil {
+		spill, err := os.CreateTemp("", "farshore-labels-*")
+		if err != nil {
+			return purchaseLabelPhoto{}, err
+		}
+		buf.spill = spill
+	}
+	if _, err := buf.spill.Write(content); err != nil {
+		return purchaseLabelPhoto{}, err
+	}
+	photo.offset, photo.size = buf.offset, len(content)
+	buf.offset += int64(photo.size)
+	return photo, nil
+}
+
+func (buf *purchasePhotoBuffer) read(photo purchaseLabelPhoto) (upload, error) {
+	if photo.size > 0 {
+		content := make([]byte, photo.size)
+		if _, err := buf.spill.ReadAt(content, photo.offset); err != nil {
+			return upload{}, err
+		}
+		return upload{mediaType: photo.mediaType, content: content}, nil
+	}
+	return photo.upload, nil
+}
+
+func loadPurchaseLinePhotos(ctx context.Context, tx *sql.Tx, id int64, lines []purchaseLine, buf *purchasePhotoBuffer) ([]purchaseLabelPhoto, error) {
+	// Workbooks group products, so their row order can differ from line numbers.
+	photos := make([]purchaseLabelPhoto, len(lines))
+	byNumber := make(map[int]*purchaseLabelPhoto, len(lines))
+	for i := range lines {
+		byNumber[lines[i].Number] = &photos[i]
+	}
+	var (
+		number    int
+		mediaType string
+		content   sql.RawBytes
+	)
+	err := eachRow(ctx, tx, purchaseLineImagesSQL, []any{id}, func(rows *sql.Rows) error {
+		if err := rows.Scan(&number, &mediaType, &content); err != nil {
+			return err
+		}
+		photo, err := buf.store(mediaType, content)
+		if err != nil {
+			return err
+		}
+		*byNumber[number] = photo
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return photos, nil
+}
+
 type purchaseLabelSnapshot struct {
 	purchaseOrder
 	photos []purchaseLabelPhoto
-	spill  *os.File
+	store  purchasePhotoBuffer
 }
 
 func (data *store) purchaseLabelWorkbook(ctx context.Context, id, revision int64) (*bytes.Buffer, error) {
@@ -75,10 +156,7 @@ func (data *store) purchaseLabelWorkbook(ctx context.Context, id, revision int64
 }
 
 func (order *purchaseLabelSnapshot) close() {
-	if order.spill != nil {
-		order.spill.Close()
-		os.Remove(order.spill.Name())
-	}
+	order.store.close()
 }
 
 // Capture text and photos in one transaction. Release the store's only connection
@@ -97,48 +175,17 @@ func (order *purchaseLabelSnapshot) load(ctx context.Context, db *sql.DB, id, re
 	if revision != 0 && order.Revision != revision {
 		return errPurchaseConflict
 	}
-	// The workbook groups products, so its row order can differ from line numbers.
-	order.photos = make([]purchaseLabelPhoto, len(order.Lines))
-	byNumber := make(map[int]*purchaseLabelPhoto, len(order.Lines))
-	for i := range order.Lines {
-		byNumber[order.Lines[i].Number] = &order.photos[i]
-	}
-	var (
-		number    int
-		mediaType string
-		content   sql.RawBytes
-		offset    int64
-	)
-	err = eachRow(ctx, tx, purchaseLineImagesSQL, []any{id}, func(rows *sql.Rows) error {
-		if err := rows.Scan(&number, &mediaType, &content); err != nil {
-			return err
-		}
-		photo := byNumber[number]
-		photo.mediaType = mediaType
-		// RawBytes expires at the next row. Only copy photos kept in memory.
-		if len(content) <= memoryLimit {
-			photo.content = bytes.Clone(content)
-			memoryLimit -= len(content)
-			return nil
-		}
-		if order.spill == nil {
-			spill, err := os.CreateTemp("", "farshore-labels-*")
-			if err != nil {
-				return err
-			}
-			order.spill = spill
-		}
-		if _, err := order.spill.Write(content); err != nil {
-			return err
-		}
-		photo.offset, photo.size = offset, len(content)
-		offset += int64(photo.size)
-		return nil
-	})
+	order.store = purchasePhotoBuffer{memoryLimit: memoryLimit}
+	order.photos, err = loadPurchaseLinePhotos(ctx, tx, id, order.Lines, &order.store)
 	if err != nil {
+		order.close()
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		order.close()
+		return err
+	}
+	return nil
 }
 
 func (order *purchaseLabelSnapshot) workbook(ctx context.Context) (*bytes.Buffer, error) {
@@ -162,17 +209,14 @@ func (order *purchaseLabelSnapshot) workbook(ctx context.Context) (*bytes.Buffer
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		photo := order.photos[index]
-		if photo.size > 0 {
-			photo.content = make([]byte, photo.size)
-			if _, err := order.spill.ReadAt(photo.content, photo.offset); err != nil {
-				return nil, err
-			}
+		photo, err := order.store.read(order.photos[index])
+		if err != nil {
+			return nil, err
 		}
 		total += line.CartonCount
 		allKnown = allKnown && line.CartonCount > 0
 		row := index + 2
-		if err := writePurchaseLabelRow(book, row, line, photo.upload, carton); err != nil {
+		if err := writePurchaseLabelRow(book, row, line, photo, carton); err != nil {
 			return nil, err
 		}
 		if line.nameSpan > 1 {

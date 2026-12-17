@@ -1,4 +1,4 @@
-import { ArrowRightIcon, PlusIcon, TagIcon } from "lucide-react";
+import { ArrowRightIcon, FileSpreadsheetIcon, PlusIcon, TagIcon } from "lucide-react";
 import { createRef } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -169,9 +169,14 @@ function PurchaseEditorView({ dateRef }) {
           <a href="#purchase-orders"><ArrowRightIcon className="icon" aria-hidden="true" />返回采购单</a>
         </Button>
         <h1 id="purchase-editor-title" tabIndex={-1}>新建采购单</h1>
-        <Button id="export-purchase-labels" type="button" variant="outline" busyIndicator hidden>
-          <TagIcon className="icon tw:group-aria-busy/button:hidden" aria-hidden="true" />导出标签
-        </Button>
+        <div id="purchase-export-actions" className="table-actions" hidden>
+          <Button id="export-purchase-customs" type="button" variant="outline" busyIndicator hidden>
+            <FileSpreadsheetIcon className="icon tw:group-aria-busy/button:hidden" aria-hidden="true" />导出海关清单
+          </Button>
+          <Button id="export-purchase-labels" type="button" variant="outline" busyIndicator hidden>
+            <TagIcon className="icon tw:group-aria-busy/button:hidden" aria-hidden="true" />导出标签
+          </Button>
+        </div>
       </header>
       <StatusAlert id="purchase-load-status" className="quote-status" hidden />
       <PurchaseForm dateRef={dateRef} />

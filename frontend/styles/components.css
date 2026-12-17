@@ -191,6 +191,7 @@ td.numeric, td.row-actions, td time { @apply tw:whitespace-nowrap; }
 
 /* Leave room for both rows of the selection bar on narrow screens. */
 #product-export-error,
+#purchase-export-error,
 .archive-bar[data-pinned] ~ .table-wrap :is(button, a, select) { @apply tw:scroll-mt-28; }
 
 .catalog-match {
@@ -606,6 +607,8 @@ input[readonly] { @apply tw:bg-raised; }
   grid-template-columns: minmax(0, 1fr) auto;
   @apply tw:items-center tw:gap-y-2 tw:gap-x-4 tw:mb-6 tw:pb-4 tw:border-b tw:border-b-line;
 }
+
+#purchase-export-actions { @apply tw:justify-self-end; }
 
 .back-link { @apply tw:col-span-full tw:justify-self-start tw:min-h-compact tw:-ms-2 tw:py-1 tw:px-2; }
 
